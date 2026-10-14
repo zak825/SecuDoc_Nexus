@@ -34,6 +34,12 @@ EXPECTED_KEYS = (
     "sender",
     "recipient",
 )
+REQUIRED_KEYS = ("document_type", "issue_date")
+
+# CPU推論時のタイムアウト防止のため、SLMに渡すOCRテキストは先頭から一定文字数に切り詰める。
+MAX_OCR_CHARS = 4000
+# NFR-02: 抽出失敗時は自動で1回だけリトライする（最大2回試行）。
+MAX_ATTEMPTS = 2
 
 
 class SLMService:
@@ -51,7 +57,19 @@ class SLMService:
     def _generate_url(self) -> str:
         return f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate"
 
+    @staticmethod
+    def _trim_ocr_text(ocr_text: str) -> str:
+        if len(ocr_text) <= MAX_OCR_CHARS:
+            return ocr_text
+        logger.info(
+            "OCRテキストが %d 文字のため先頭 %d 文字に切り詰めます。",
+            len(ocr_text),
+            MAX_OCR_CHARS,
+        )
+        return ocr_text[:MAX_OCR_CHARS]
+
     def _build_payload(self, ocr_text: str) -> dict[str, Any]:
+        ocr_text = self._trim_ocr_text(ocr_text)
         prompt = (
             "次のOCRテキストからメタデータを抽出し、JSONのみを出力してください。\n\n"
             "=== OCRテキスト開始 ===\n"
@@ -125,14 +143,15 @@ class SLMService:
             normalized[key] = text if text and text.lower() not in {"null", "none", "不明", "なし"} else None
         return normalized
 
-    async def extract_metadata(self, ocr_text: str) -> dict:
-        """OCRテキストからメタデータ辞書を抽出する。失敗時は空辞書を返す。"""
-        if not ocr_text or not ocr_text.strip():
-            logger.warning("OCRテキストが空のためSLM解析をスキップします。")
-            return {}
+    @staticmethod
+    def _is_insufficient(result: dict[str, Optional[str]]) -> bool:
+        """空辞書、または必須項目（document_type, issue_date）がいずれも None なら不十分。"""
+        if not result:
+            return True
+        return all(result.get(key) is None for key in REQUIRED_KEYS)
 
-        payload = self._build_payload(ocr_text)
-
+    async def _request_once(self, payload: dict[str, Any]) -> dict[str, Optional[str]]:
+        """Ollama に1回問い合わせ、正規化済み辞書を返す。失敗時は空辞書。"""
         try:
             response = await self._post(payload)
             response.raise_for_status()
@@ -162,6 +181,52 @@ class SLMService:
         if not parsed:
             return {}
 
-        result = self._normalize(parsed)
-        logger.info("SLM抽出完了: %s", {k: (v is not None) for k, v in result.items()})
-        return result
+        return self._normalize(parsed)
+
+    async def extract_metadata(self, ocr_text: str) -> dict:
+        """OCRテキストからメタデータ辞書を抽出する。
+
+        1回目の結果が空辞書、または必須項目がいずれも取れていない場合は
+        自動で1回だけリトライする（最大 MAX_ATTEMPTS 回）。それでも駄目なら
+        得られた中で最も情報量の多い結果（無ければ空辞書）を返す。
+        """
+        if not ocr_text or not ocr_text.strip():
+            logger.warning("OCRテキストが空のためSLM解析をスキップします。")
+            return {}
+
+        payload = self._build_payload(ocr_text)
+        best_result: dict[str, Optional[str]] = {}
+
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            result = await self._request_once(payload)
+
+            if not self._is_insufficient(result):
+                logger.info(
+                    "SLM抽出完了(試行%d/%d): %s",
+                    attempt,
+                    MAX_ATTEMPTS,
+                    {k: (v is not None) for k, v in result.items()},
+                )
+                return result
+
+            if self._count_filled(result) > self._count_filled(best_result):
+                best_result = result
+
+            if attempt < MAX_ATTEMPTS:
+                logger.warning(
+                    "SLM抽出が不十分でした(試行%d/%d, 空=%s)。リトライします。",
+                    attempt,
+                    MAX_ATTEMPTS,
+                    not result,
+                )
+
+        logger.error(
+            "SLM抽出が %d 回とも不十分でした。部分結果=%s",
+            MAX_ATTEMPTS,
+            {k: (v is not None) for k, v in best_result.items()},
+        )
+        return best_result
+
+    @staticmethod
+    def _count_filled(result: dict[str, Optional[str]]) -> int:
+        return sum(1 for value in result.values() if value is not None)

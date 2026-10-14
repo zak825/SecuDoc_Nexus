@@ -23,5 +23,7 @@ class Settings(BaseSettings):
     STORAGE_BASE_DIR: str = "./storage"
     CONFIDENCE_THRESHOLD: float = 0.85
 
+    DATABASE_URL: str = "sqlite:///./storage/secudoc.db"
+
 
 settings = Settings()
