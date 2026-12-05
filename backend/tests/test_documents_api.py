@@ -11,7 +11,7 @@ from app.services.pipeline_service import DocumentPipelineService, get_pipeline_
 from app.models.user import UserRole
 from app.services.validation_service import ValidationService
 from tests.conftest import UserFactory, login
-from tests.fakes import GOOD_RAW, PDF_BYTES, FakeOcr, FakeSlm
+from tests.fakes import GOOD_RAW, PDF_BYTES, FakeOcr, FakeSlm, make_pdf
 
 REGISTRAR = "registrar"
 APPROVER = "approver"
@@ -112,8 +112,33 @@ def test_upload_rejects_invalid_files(client: TestClient, name: str, data: bytes
 
 
 def test_upload_rejects_oversized_file(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "MAX_UPLOAD_BYTES", 100)
-    assert upload(client, data=PDF_BYTES)["status_code"] == 413
+    monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 1)
+    oversized = PDF_BYTES + b"\0" * (1024 * 1024)
+    result = upload(client, data=oversized)
+    assert result["status_code"] == 413
+    assert result["json"]["detail"] == "ファイルサイズが上限（1 MB）を超えています。"
+
+
+def test_upload_accepts_file_at_size_limit(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 1)
+    padded = PDF_BYTES + b"\n" * (1024 * 1024 - len(PDF_BYTES))
+    assert len(padded) == 1024 * 1024
+    assert upload(client, data=padded)["status_code"] == 200
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"%PDF-1.7\n" + b"x" * 1024, "壊れている"),
+        (PDF_BYTES[: len(PDF_BYTES) // 2], "壊れている"),
+        (make_pdf(password="secret"), "暗号化"),
+        (make_pdf(pages=0), "ページのない"),
+    ],
+)
+def test_upload_rejects_unusable_pdf(client: TestClient, data: bytes, message: str) -> None:
+    result = upload(client, data=data)
+    assert result["status_code"] == 400
+    assert message in result["json"]["detail"]
 
 
 # --- get / list ---

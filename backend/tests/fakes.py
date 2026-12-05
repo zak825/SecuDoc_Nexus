@@ -1,6 +1,9 @@
 """テストで共有する偽 OCR・偽 SLM と固定データ。"""
 
+import io
 from typing import Optional
+
+from pypdf import PdfWriter
 
 from app.services.ocr_service import OcrEngine
 
@@ -12,7 +15,21 @@ GOOD_RAW = {
     "sender": "○○市長",
     "recipient": "△△株式会社 代表取締役",
 }
-PDF_BYTES = b"%PDF-1.7\n" + b"x" * 1024
+
+
+def make_pdf(pages: int = 1, password: Optional[str] = None) -> bytes:
+    """pypdf で白紙ページの PDF を作る。password を渡すと暗号化する。"""
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=595, height=842)
+    if password is not None:
+        writer.encrypt(password)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+PDF_BYTES = make_pdf()
 
 
 class FakeOcr(OcrEngine):

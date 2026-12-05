@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,8 +32,8 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "sqlite:///./storage/secudoc.db"
 
-    # アップロード1件あたりのサイズ上限（バイト）。既定 20MB。
-    MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024
+    # アップロード1件あたりのサイズ上限（MB）。既定 20MB。
+    MAX_UPLOAD_MB: int = Field(default=20, ge=1)
 
     # --- 認証 ---
     # JWT の署名鍵。本番では必ず長いランダム値を設定する（空だと起動時にエラー）。

@@ -1,10 +1,12 @@
 import asyncio
+import io
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from pypdf import PdfReader
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -55,6 +57,9 @@ APPROVABLE_STATUSES = {
     DocumentStatus.AWAITING_APPROVAL.value,
     DocumentStatus.NEEDS_REVIEW.value,
 }
+PDF_ENCRYPTED = "パスワード付き（暗号化された）PDF は受け付けられません。解除してから登録してください。"
+PDF_NO_PAGES = "ページのない PDF は受け付けられません。"
+PDF_BROKEN = "PDF ファイルが壊れているため読み込めません。"
 SEGREGATION_OF_DUTIES = "自分で登録した文書は承認できません。別の承認者に依頼してください。"
 NOT_APPROVABLE = "この文書は承認できない状態です。"
 
@@ -98,13 +103,36 @@ def _validate_magic_bytes(content: bytes, expected_type: str) -> None:
         )
 
 
-async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+def _inspect_pdf(content: bytes) -> Optional[str]:
+    """PDF を pypdf で開き、受け付けられない理由（無ければ None）を返す（同期処理）。"""
+    try:
+        reader = PdfReader(io.BytesIO(content), strict=False)
+        if reader.is_encrypted:
+            return PDF_ENCRYPTED
+        if len(reader.pages) == 0:
+            return PDF_NO_PAGES
+    except Exception:
+        # 破損した PDF は pypdf がさまざまな例外を送出するため、まとめて扱う（中身はログに出さない）。
+        logger.warning("PDF を読み込めませんでした（破損の疑い）。", exc_info=True)
+        return PDF_BROKEN
+    return None
+
+
+async def _validate_pdf(content: bytes) -> None:
+    """破損・暗号化・ページなしの PDF を 400 で弾く（FR-01 の事前エラー判定）。"""
+    problem = await asyncio.to_thread(_inspect_pdf, content)
+    if problem is not None:
+        raise HTTPException(status_code=400, detail=problem)
+
+
+async def _read_limited(upload: UploadFile, limit_mb: int) -> bytes:
     """上限+1 バイトまで読み込み、上限を超えていれば 413 を返す。"""
+    limit = limit_mb * 1024 * 1024
     content = await upload.read(limit + 1)
     if len(content) > limit:
         raise HTTPException(
             status_code=413,
-            detail=f"ファイルサイズが上限（{limit} バイト）を超えています。",
+            detail=f"ファイルサイズが上限（{limit_mb} MB）を超えています。",
         )
     return content
 
@@ -223,10 +251,12 @@ async def upload_document(
     結果は AWAITING_APPROVAL / NEEDS_REVIEW / FAILED のいずれかで、APPROVED にはならない。
     """
     expected_type = _validate_upload_headers(file)
-    content = await _read_limited(file, settings.MAX_UPLOAD_BYTES)
+    content = await _read_limited(file, settings.MAX_UPLOAD_MB)
     if not content:
         raise HTTPException(status_code=400, detail="空のファイルは受け付けません。")
     _validate_magic_bytes(content, expected_type)
+    if expected_type == "application/pdf":
+        await _validate_pdf(content)
 
     filename = Path(file.filename or "").name
     response = await pipeline.process_document(content, filename, expected_type)
