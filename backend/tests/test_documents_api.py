@@ -1,6 +1,7 @@
 """documents API（upload / get / approve / list）と DB 結合のテスト。"""
 
 from pathlib import Path
+from typing import Callable
 
 import pytest
 from fastapi.testclient import TestClient
@@ -43,22 +44,35 @@ def holder() -> PipelineHolder:
 
 @pytest.fixture()
 def client(
-    storage: Path, app_client: TestClient, holder: PipelineHolder, make_user: UserFactory
+    storage: Path,
+    app_client: TestClient,
+    holder: PipelineHolder,
+    make_user: UserFactory,
+    run_queue: Callable[[], None],
 ) -> TestClient:
     """パイプラインを差し替え、登録担当と承認者を用意した TestClient（登録担当でログイン済み）。"""
     make_user(REGISTRAR, UserRole.REGISTRAR)
     make_user(APPROVER, UserRole.APPROVER)
     app.dependency_overrides[get_pipeline_service] = holder.build
     login(app_client, REGISTRAR)
+    app_client.run_queue = run_queue  # type: ignore[attr-defined]
     return app_client
 
 
 def upload(client: TestClient, name: str = "scan.pdf", data: bytes = PDF_BYTES,
            content_type: str = "application/pdf") -> dict:
-    """登録担当としてアップロードし、レスポンス JSON を返す（ステータスは呼び出し側で確認）。"""
+    """登録担当としてアップロードし、キューで解析まで済ませた文書の JSON を返す。
+
+    受け付けられなかった場合はアップロード API の応答をそのまま返す。
+    """
     login(client, REGISTRAR)
     response = client.post("/api/v1/documents/upload", files={"file": (name, data, content_type)})
-    return {"status_code": response.status_code, "json": response.json()}
+    if response.status_code != 202:
+        return {"status_code": response.status_code, "json": response.json()}
+    assert response.json()["status"] == "PENDING"
+    client.run_queue()  # type: ignore[attr-defined]
+    fetched = client.get(f"/api/v1/documents/{response.json()['document_id']}")
+    return {"status_code": response.status_code, "json": fetched.json()}
 
 
 # --- upload ---
@@ -67,7 +81,7 @@ def upload(client: TestClient, name: str = "scan.pdf", data: bytes = PDF_BYTES,
 def test_upload_high_confidence_is_awaiting_approval(client: TestClient, storage: Path) -> None:
     result = upload(client)
 
-    assert result["status_code"] == 200
+    assert result["status_code"] == 202
     body = result["json"]
     assert body["status"] == "AWAITING_APPROVAL"
     assert body["metadata"]["document_type"] == "通知書"
@@ -86,15 +100,16 @@ def test_upload_ocr_failure_is_recorded_as_failed(client: TestClient, holder: Pi
     holder.ocr = FakeOcr(error=RuntimeError("down"))
     result = upload(client)
 
-    assert result["status_code"] == 200
-    document_id = result["json"]["document_id"]
-    fetched = client.get(f"/api/v1/documents/{document_id}").json()
-    assert fetched["status"] == "FAILED"
+    assert result["status_code"] == 202
+    assert result["json"]["status"] == "FAILED"
+    assert result["json"]["metadata"] is None
+    # FAILED でもファイルは隔離領域に残る（再処理のため）。
+    assert Path(result["json"]["destination_path"]).is_file()
 
 
 def test_upload_accepts_png_with_generic_content_type(client: TestClient) -> None:
     result = upload(client, name="scan.png", data=PNG_BYTES, content_type="application/octet-stream")
-    assert result["status_code"] == 200
+    assert result["status_code"] == 202
 
 
 @pytest.mark.parametrize(
@@ -123,7 +138,7 @@ def test_upload_accepts_file_at_size_limit(client: TestClient, monkeypatch: pyte
     monkeypatch.setattr(settings, "MAX_UPLOAD_MB", 1)
     padded = PDF_BYTES + b"\n" * (1024 * 1024 - len(PDF_BYTES))
     assert len(padded) == 1024 * 1024
-    assert upload(client, data=padded)["status_code"] == 200
+    assert upload(client, data=padded)["status_code"] == 202
 
 
 @pytest.mark.parametrize(

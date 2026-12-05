@@ -22,7 +22,7 @@ from app.services.ocr_service import (
 )
 from app.services.pipeline_service import OCR_FAILED_MESSAGE, DocumentPipelineService
 from app.services.validation_service import ValidationService
-from tests.fakes import GOOD_RAW, PDF_BYTES, FakeSlm
+from tests.fakes import GOOD_RAW, PDF_BYTES, FakeSlm, process
 
 
 def make_result(pages: list[list[str]], content: str = "") -> SimpleNamespace:
@@ -92,7 +92,7 @@ def test_fake_engine_text_yields_awaiting_approval(storage: Path) -> None:
         slm_service=FakeSlm(GOOD_RAW),
         validation_service=ValidationService(confidence_threshold=0.85),
     )
-    response = asyncio.run(pipeline.process_document(PDF_BYTES, "scan.pdf", "application/pdf"))
+    response = asyncio.run(process(pipeline, PDF_BYTES, "scan.pdf", "application/pdf"))
     assert response.status == DocumentStatus.AWAITING_APPROVAL
 
 
@@ -158,7 +158,7 @@ def test_pipeline_uses_engine_selected_by_setting(
         validation_service=ValidationService(confidence_threshold=0.85),
     )
 
-    response = asyncio.run(pipeline.process_document(PDF_BYTES, "scan.pdf", "application/pdf"))
+    response = asyncio.run(process(pipeline, PDF_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.AWAITING_APPROVAL
     assert len(client.calls) == 1
@@ -170,8 +170,8 @@ def test_pipeline_records_failed_when_engine_misconfigured(
     monkeypatch.setattr(settings, "OCR_ENGINE", "local")
     pipeline = DocumentPipelineService(slm_service=FakeSlm(GOOD_RAW))
 
-    response = asyncio.run(pipeline.process_document(PDF_BYTES, "scan.pdf", "application/pdf"))
+    response = asyncio.run(process(pipeline, PDF_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.FAILED
-    assert response.destination_path is None
+    assert Path(response.destination_path).parent == storage / "QUARANTINE"
     assert response.error_message == OCR_FAILED_MESSAGE

@@ -11,18 +11,32 @@ from fastapi.responses import JSONResponse
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.core.database import init_db
+from app.core.database import SessionLocal, init_db
 from app.core.security import CSRF_COOKIE, CSRF_HEADER, csrf_tokens_match, get_jwt_secret
+from app.services.pipeline_service import get_pipeline_service
+from app.services.queue_service import DocumentQueue
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """起動時に設定確認・マイグレーション・解析キューの起動を行い、終了時にキューを止める。"""
     # 本番で JWT_SECRET が無ければここで起動を止める。
     get_jwt_secret()
     init_db()
-    yield
+    queue = DocumentQueue(
+        session_factory=SessionLocal,
+        pipeline_factory=get_pipeline_service,
+        concurrency=settings.OLLAMA_MAX_CONCURRENCY,
+        timeout_sec=settings.PROCESS_TIMEOUT_SEC,
+    )
+    application.state.document_queue = queue
+    await queue.start()
+    try:
+        yield
+    finally:
+        await queue.stop()
 
 
 app = FastAPI(

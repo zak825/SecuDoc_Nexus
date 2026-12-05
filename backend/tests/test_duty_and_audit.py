@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,7 +26,9 @@ from tests.fakes import GOOD_RAW, PDF_BYTES, FakeOcr, FakeSlm
 
 
 @pytest.fixture()
-def client(storage: Path, app_client: TestClient, make_user: UserFactory) -> TestClient:
+def client(
+    storage: Path, app_client: TestClient, make_user: UserFactory, run_queue: Callable[[], None]
+) -> TestClient:
     """登録担当・承認者・管理者を用意し、偽 OCR・偽 SLM のパイプラインを使う TestClient。"""
     make_user("registrar", UserRole.REGISTRAR)
     make_user("approver", UserRole.APPROVER)
@@ -35,6 +38,7 @@ def client(storage: Path, app_client: TestClient, make_user: UserFactory) -> Tes
         slm_service=FakeSlm(GOOD_RAW),
         validation_service=ValidationService(confidence_threshold=0.85),
     )
+    app_client.run_queue = run_queue  # type: ignore[attr-defined]
     return app_client
 
 
@@ -43,8 +47,9 @@ def upload_as(client: TestClient, username: str = "registrar") -> dict:
     response = client.post(
         "/api/v1/documents/upload", files={"file": ("scan.pdf", PDF_BYTES, "application/pdf")}
     )
-    assert response.status_code == 200, response.text
-    return response.json()
+    assert response.status_code == 202, response.text
+    client.run_queue()  # type: ignore[attr-defined]
+    return client.get(f"/api/v1/documents/{response.json()['document_id']}").json()
 
 
 def approve_as(client: TestClient, document_id: str, username: str = "approver", **overrides: object) -> int:

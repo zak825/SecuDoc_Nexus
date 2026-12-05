@@ -1,6 +1,7 @@
 import asyncio
 import io
 import logging
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -10,7 +11,7 @@ from pypdf import PdfReader
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import get_current_user, get_document_queue, require_roles
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.audit_log import AuditAction
@@ -23,12 +24,15 @@ from app.schemas.document import (
 )
 from app.services.audit_service import record_audit
 from app.services.pipeline_service import (
+    SAVE_FAILED_MESSAGE,
     ApprovalValidationError,
     DocumentPipelineService,
     FileMoveError,
     get_pipeline_service,
+    save_to_quarantine,
     validate_approval_metadata,
 )
+from app.services.queue_service import DocumentQueue
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +156,25 @@ def _save_record(db: Session, record: DocumentRecord) -> None:
     db.refresh(record)
 
 
+def _requeue_failed(db: Session, document_id: str, registrar_id: str) -> bool:
+    """FAILED の文書を PENDING に戻し（条件付き UPDATE）、RETRY を監査ログに残す。戻せたら True。"""
+    result = db.execute(
+        update(DocumentRecord)
+        .where(
+            DocumentRecord.document_id == document_id,
+            DocumentRecord.status == DocumentStatus.FAILED.value,
+        )
+        .values(status=DocumentStatus.PENDING.value, error_message=None)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        return False
+    record_audit(db, AuditAction.RETRY, actor_id=registrar_id, document_id=document_id)
+    db.commit()
+    return True
+
+
 def _claim_for_approval(
     db: Session, document_id: str, expected_status: str, approver_id: str
 ) -> bool:
@@ -239,16 +262,17 @@ def list_documents(
     return [record.to_response() for record in records]
 
 
-@router.post("/upload", response_model=DocumentProcessResponse)
+@router.post("/upload", response_model=DocumentProcessResponse, status_code=202)
 async def upload_document(
     file: UploadFile,
     registrar: User = Depends(require_registrar),
-    pipeline: DocumentPipelineService = Depends(get_pipeline_service),
+    queue: DocumentQueue = Depends(get_document_queue),
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
-    """PDFまたは画像を受け取り、OCR → SLM → 検証 → 隔離保存 を実行して結果を記録する（登録担当のみ）。
+    """PDFまたは画像を受け取り、隔離領域に保存して PENDING で登録する（登録担当のみ）。
 
-    結果は AWAITING_APPROVAL / NEEDS_REVIEW / FAILED のいずれかで、APPROVED にはならない。
+    解析（OCR → SLM → 検証）はキューで順に行い、AWAITING_APPROVAL / NEEDS_REVIEW / FAILED になる。
+    APPROVED にはならない。
     """
     expected_type = _validate_upload_headers(file)
     content = await _read_limited(file, settings.MAX_UPLOAD_MB)
@@ -258,24 +282,24 @@ async def upload_document(
     if expected_type == "application/pdf":
         await _validate_pdf(content)
 
+    document_id = str(uuid.uuid4())
     filename = Path(file.filename or "").name
-    response = await pipeline.process_document(content, filename, expected_type)
+    try:
+        stored_path = await save_to_quarantine(content, filename, document_id)
+    except (OSError, FileMoveError) as exc:
+        logger.exception("アップロードの保存に失敗しました: id=%s", document_id)
+        raise HTTPException(status_code=500, detail=SAVE_FAILED_MESSAGE) from exc
 
-    record = DocumentRecord.from_response(response, uploaded_by=registrar.id)
+    record = DocumentRecord.new_pending(document_id, filename, stored_path, registrar.id)
     record_audit(
         db,
         AuditAction.UPLOAD,
         actor_id=registrar.id,
-        document_id=record.document_id,
-        detail={"filename": record.filename, "size": len(content)},
-    )
-    record_audit(
-        db,
-        AuditAction.EXTRACTED,
-        document_id=record.document_id,
-        detail={"status": record.status, "ai_extracted": record.ai_extracted},
+        document_id=document_id,
+        detail={"filename": filename, "size": len(content)},
     )
     await asyncio.to_thread(_save_record, db, record)
+    queue.enqueue(document_id)
     return record.to_response()
 
 
@@ -354,4 +378,23 @@ async def approve_document(
             document_id,
         )
         raise
+    return record.to_response()
+
+
+@router.post("/{document_id}/retry", response_model=DocumentProcessResponse, status_code=202)
+async def retry_document(
+    document_id: str,
+    registrar: User = Depends(require_registrar),
+    queue: DocumentQueue = Depends(get_document_queue),
+    db: Session = Depends(get_db),
+) -> DocumentProcessResponse:
+    """FAILED の文書を PENDING に戻して再びキューに積む（登録担当のみ）。FAILED 以外は 409。"""
+    record = await asyncio.to_thread(_get_record_or_404, db, document_id)
+    if record.status != DocumentStatus.FAILED.value:
+        raise HTTPException(status_code=409, detail="再処理できるのは FAILED の文書だけです。")
+    requeued = await asyncio.to_thread(_requeue_failed, db, document_id, registrar.id)
+    if not requeued:
+        raise HTTPException(status_code=409, detail="再処理できるのは FAILED の文書だけです。")
+    queue.enqueue(document_id)
+    await asyncio.to_thread(db.refresh, record)
     return record.to_response()

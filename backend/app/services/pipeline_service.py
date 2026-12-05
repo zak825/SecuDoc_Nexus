@@ -2,16 +2,12 @@ import asyncio
 import logging
 import re
 import shutil
-import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from app.core.config import settings
-from app.schemas.document import (
-    DocumentMetadata,
-    DocumentProcessResponse,
-    DocumentStatus,
-)
+from app.schemas.document import DocumentMetadata, DocumentStatus
 from app.services.ocr_service import OcrEngine, get_ocr_engine
 from app.services.slm_service import SLMService
 from app.services.validation_service import ValidationService
@@ -160,8 +156,34 @@ def _move_file_safely(source: Path, destination: Path) -> None:
     source.unlink()
 
 
+@dataclass(frozen=True)
+class AnalysisResult:
+    """解析（OCR → SLM → 検証）の結果。"""
+
+    status: DocumentStatus
+    metadata: Optional[DocumentMetadata]
+    error_message: Optional[str]
+
+
+async def save_to_quarantine(file_bytes: bytes, filename: str, document_id: str) -> str:
+    """アップロードされたファイルを storage/QUARANTINE/{id8}_{name} に保存し、そのパスを返す。
+
+    同名があれば連番を付けて上書きを防ぐ。保存後にサイズを検証し、失敗したら FileMoveError。
+    """
+    destination = build_quarantine_path(filename, document_id)
+    destination = await asyncio.to_thread(_ensure_unique_path, destination)
+    await asyncio.to_thread(_write_bytes, destination, file_bytes)
+    logger.info("隔離領域に保存しました: id=%s", document_id)
+    return destination.as_posix()
+
+
+def read_stored_file(path: str) -> bytes:
+    """保存ルート配下のファイルを読み込む（同期処理。to_thread から呼ぶ）。"""
+    return ensure_within_storage(Path(path)).read_bytes()
+
+
 class DocumentPipelineService:
-    """OCR → SLM → 検証 → 隔離保存 を一貫して実行し、承認時のファイル移動も担う。"""
+    """OCR → SLM → 検証 を実行し、承認時のファイル移動も担う。"""
 
     def __init__(
         self,
@@ -180,31 +202,25 @@ class DocumentPipelineService:
             self._ocr_engine = get_ocr_engine()
         return self._ocr_engine
 
-    async def process_document(
+    async def analyze_document(
         self,
         file_bytes: bytes,
-        filename: str,
         content_type: str,
-    ) -> DocumentProcessResponse:
-        """文書を解析し、承認前の隔離領域に保存した結果を返す。
+        document_id: str,
+    ) -> AnalysisResult:
+        """OCR → SLM → 検証 を実行し、承認前のステータスとメタデータを返す（ファイルは動かさない）。
 
-        確信度が閾値以上なら AWAITING_APPROVAL、未満または必須項目欠損なら NEEDS_REVIEW。
-        AI の判定だけで APPROVED にはしない（Human-in-the-Loop）。
+        確信度が閾値以上かつ必須項目がそろえば AWAITING_APPROVAL、それ以外は NEEDS_REVIEW。
+        OCR に失敗したら FAILED。AI の判定だけで APPROVED にはしない（Human-in-the-Loop）。
         """
-        document_id = str(uuid.uuid4())
-        safe_filename = Path(filename).name or "document"
-        logger.info("処理開始: id=%s size=%d", document_id, len(file_bytes))
-
+        logger.info("解析開始: id=%s size=%d", document_id, len(file_bytes))
         try:
             ocr_text = await self._get_ocr_engine().extract_text(file_bytes, content_type)
         except Exception:
             logger.exception("OCR段階で失敗しました: id=%s", document_id)
-            return DocumentProcessResponse(
-                document_id=document_id,
-                filename=safe_filename,
+            return AnalysisResult(
                 status=DocumentStatus.FAILED,
                 metadata=None,
-                destination_path=None,
                 error_message=OCR_FAILED_MESSAGE,
             )
 
@@ -213,46 +229,21 @@ class DocumentPipelineService:
 
         raw_metadata = await self.slm_service.extract_metadata(ocr_text)
         metadata = self.validation_service.validate_and_score(raw_metadata, ocr_text)
-
         status = (
             DocumentStatus.NEEDS_REVIEW
             if metadata.needs_review
             else DocumentStatus.AWAITING_APPROVAL
         )
-
-        try:
-            destination = build_quarantine_path(safe_filename, document_id)
-            destination = await asyncio.to_thread(_ensure_unique_path, destination)
-            await asyncio.to_thread(_write_bytes, destination, file_bytes)
-        except (OSError, FileMoveError):
-            logger.exception("ファイル保存に失敗しました: id=%s", document_id)
-            return DocumentProcessResponse(
-                document_id=document_id,
-                filename=safe_filename,
-                status=DocumentStatus.FAILED,
-                metadata=metadata,
-                destination_path=None,
-                error_message=SAVE_FAILED_MESSAGE,
-            )
-
-        error_message = None
-        if not raw_metadata:
-            error_message = SLM_EMPTY_MESSAGE
-
-        destination_str = destination.as_posix()
         logger.info(
-            "処理完了: id=%s status=%s confidence=%.2f",
+            "解析完了: id=%s status=%s confidence=%.2f",
             document_id,
             status.value,
             metadata.confidence_score,
         )
-        return DocumentProcessResponse(
-            document_id=document_id,
-            filename=safe_filename,
+        return AnalysisResult(
             status=status,
             metadata=metadata,
-            destination_path=destination_str,
-            error_message=error_message,
+            error_message=None if raw_metadata else SLM_EMPTY_MESSAGE,
         )
 
     async def approve_and_move_document(

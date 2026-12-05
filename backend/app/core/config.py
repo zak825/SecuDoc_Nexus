@@ -26,6 +26,10 @@ class Settings(BaseSettings):
 
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "llama3:8b-instruct-q4_K_M"
+    # 解析ワーカーの同時実行数（= Ollama への同時リクエスト数）。CPU 構成は 1 を推奨。
+    OLLAMA_MAX_CONCURRENCY: int = Field(default=1, ge=1, le=4)
+    # 1件あたりの解析時間の上限（秒）。超えたら FAILED にする。
+    PROCESS_TIMEOUT_SEC: int = Field(default=300, ge=1)
 
     STORAGE_BASE_DIR: str = "./storage"
     CONFIDENCE_THRESHOLD: float = 0.85

@@ -1,11 +1,15 @@
 """テストで共有する偽 OCR・偽 SLM と固定データ。"""
 
 import io
+import uuid
+from dataclasses import dataclass
 from typing import Optional
 
 from pypdf import PdfWriter
 
+from app.schemas.document import DocumentMetadata, DocumentStatus
 from app.services.ocr_service import OcrEngine
+from app.services.pipeline_service import DocumentPipelineService, save_to_quarantine
 
 OCR_TEXT = "市総第12号\n令和8年4月1日\n△△株式会社 代表取締役 様\n○○市長\n通知書"
 GOOD_RAW = {
@@ -59,3 +63,27 @@ class FakeSlm:
     async def extract_metadata(self, ocr_text: str) -> dict:
         """固定のメタデータ辞書を返す。"""
         return dict(self._result)
+
+
+@dataclass
+class Processed:
+    """process() の結果（アップロード時の保存 → 解析 をまとめたもの）。"""
+
+    document_id: str
+    destination_path: str
+    status: DocumentStatus
+    metadata: Optional[DocumentMetadata]
+    error_message: Optional[str]
+
+
+async def process(
+    pipeline: DocumentPipelineService,
+    file_bytes: bytes,
+    filename: str,
+    content_type: str,
+) -> Processed:
+    """アップロード API と同じく、隔離領域に保存してから解析する。"""
+    document_id = str(uuid.uuid4())
+    path = await save_to_quarantine(file_bytes, filename, document_id)
+    result = await pipeline.analyze_document(file_bytes, content_type, document_id)
+    return Processed(document_id, path, result.status, result.metadata, result.error_message)

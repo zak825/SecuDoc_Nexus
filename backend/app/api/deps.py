@@ -2,12 +2,13 @@
 
 from typing import Callable, Optional
 
-from fastapi import Cookie, Depends, HTTPException
+from fastapi import Cookie, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import ACCESS_TOKEN_COOKIE, decode_access_token
 from app.models.user import User, UserRole
+from app.services.queue_service import DocumentQueue
 
 NOT_AUTHENTICATED = "ログインしてください。"
 PASSWORD_CHANGE_REQUIRED = "パスワードを変更してください。"
@@ -50,3 +51,9 @@ def require_roles(*roles: UserRole) -> Callable[..., User]:
         return user
 
     return dependency
+
+
+def get_document_queue(request: Request) -> DocumentQueue:
+    """lifespan で起動した解析キューを返す。"""
+    queue: DocumentQueue = request.app.state.document_queue
+    return queue

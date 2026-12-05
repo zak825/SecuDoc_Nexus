@@ -3,6 +3,7 @@
 Ollama と OCR の偽物は tests/fakes.py にある。
 """
 
+import asyncio
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -14,12 +15,15 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api.deps import get_document_queue
 from app.core.config import settings
 from app.core.database import get_db, init_db
 from app.core.security import CSRF_COOKIE, CSRF_HEADER
 from app.main import app
 from app.models.user import User, UserRole
 from app.services import user_service
+from app.services.pipeline_service import DocumentPipelineService, get_pipeline_service
+from app.services.queue_service import DocumentQueue
 
 
 @pytest.fixture()
@@ -59,8 +63,34 @@ DEFAULT_PASSWORD = "correct-horse-battery"
 ANONYMOUS_CSRF = "test-csrf-token"
 
 
+def _current_pipeline() -> DocumentPipelineService:
+    """テストで差し替えたパイプライン（無ければ本来のもの）を返す。"""
+    factory = app.dependency_overrides.get(get_pipeline_service, get_pipeline_service)
+    pipeline: DocumentPipelineService = factory()
+    return pipeline
+
+
 @pytest.fixture()
-def app_client(session_factory: sessionmaker[Session]) -> Iterator[TestClient]:
+def document_queue(session_factory: sessionmaker[Session]) -> DocumentQueue:
+    """テスト用 DB とテストで差し替えたパイプラインを使う解析キュー（ワーカーは起動しない）。"""
+    return DocumentQueue(
+        session_factory=session_factory,
+        pipeline_factory=_current_pipeline,
+        concurrency=1,
+        timeout_sec=5,
+    )
+
+
+@pytest.fixture()
+def run_queue(document_queue: DocumentQueue) -> Callable[[], None]:
+    """キューに積まれた文書をその場ですべて処理する関数を返す。"""
+    return lambda: asyncio.run(document_queue.drain())
+
+
+@pytest.fixture()
+def app_client(
+    session_factory: sessionmaker[Session], document_queue: DocumentQueue
+) -> Iterator[TestClient]:
     """テスト用 DB を使う TestClient。Secure Cookie を扱うため https で接続する（lifespan は実行しない）。
 
     ログイン前の GET 以外の呼び出し用に、CSRF の Cookie とヘッダーを入れておく。
@@ -74,6 +104,7 @@ def app_client(session_factory: sessionmaker[Session]) -> Iterator[TestClient]:
             db.close()
 
     app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_document_queue] = lambda: document_queue
     client = TestClient(app, base_url="https://testserver")
     client.cookies.set(CSRF_COOKIE, ANONYMOUS_CSRF)
     client.headers[CSRF_HEADER] = ANONYMOUS_CSRF
@@ -117,3 +148,19 @@ def login(client: TestClient, username: str, password: str = DEFAULT_PASSWORD) -
     if csrf:
         client.headers[CSRF_HEADER] = csrf
     return response
+
+
+@pytest.fixture()
+def file_session_factory(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
+    """一時ファイルの SQLite（WAL）を使うセッションファクトリ。
+
+    複数スレッドから同時に書き込むテスト（ワーカーの同時実行など）で使う。
+    インメモリ DB は接続を1本に固定しているため、同時書き込みには向かない。
+    """
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'concurrent.db').as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    init_db(engine)
+    yield sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    engine.dispose()

@@ -122,7 +122,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `MAX_UPLOAD_MB`（既定20）を超えたら 413 にする。
 - PDF は pypdf で開けるか、暗号化されていないかを確認する。破損していれば 400 とし、FR-01 の事前エラー判定を満たす。
 
-### [ ] P1-08 非同期キュー（6h）
+### [x] P1-08 非同期キュー（6h）
+- **完了：2026-12-05（実績 2h）。パイプラインを save_to_quarantine（アップロード時）と analyze_document（ワーカー）に分割。asyncio.Queue＋OLLAMA_MAX_CONCURRENCY 個のワーカー、起動時の PENDING 積み直し、PROCESS_TIMEOUT_SEC の時間切れで FAILED、結果は PENDING の文書にだけ条件付き UPDATE で反映し EXTRACTED を監査記録。POST /upload は 202、POST /{id}/retry（登録担当）を追加。OCR 失敗の文書もファイルは QUARANTINE に残る（retry 用）。lifespan 経由の実ワーカーでも結合テスト済み。**
 - `POST /upload` はファイルを QUARANTINE に保存し、`PENDING` のレコードを作って 202 を即座に返す。
 - アプリの lifespan で `asyncio.Queue` とワーカーを起動する。同時実行数は `OLLAMA_MAX_CONCURRENCY`（既定1）で決める。Redis や Celery は使わない。
 - 起動時に `PENDING` のまま残っているレコードをキューに積み直す（クラッシュからの復旧）。

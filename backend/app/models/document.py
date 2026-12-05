@@ -73,27 +73,38 @@ class DocumentRecord(Base):
     )
 
     @classmethod
-    def from_response(
+    def new_pending(
         cls,
-        response: DocumentProcessResponse,
-        uploaded_by: Optional[str] = None,
+        document_id: str,
+        filename: str,
+        stored_path: str,
+        uploaded_by: Optional[str],
     ) -> "DocumentRecord":
-        """パイプラインの処理結果から新規レコードを作る。"""
-        record = cls(
-            document_id=response.document_id,
-            filename=response.filename,
-            status=response.status.value,
-            destination_path=response.destination_path,
-            error_message=response.error_message,
+        """アップロード直後（解析待ち・PENDING）のレコードを作る。"""
+        return cls(
+            document_id=document_id,
+            filename=filename,
+            status=DocumentStatus.PENDING.value,
+            destination_path=stored_path,
+            error_message=None,
             confidence_score=0.0,
             needs_review=True,
             is_manually_corrected=False,
             uploaded_by=uploaded_by,
         )
-        if response.metadata is not None:
-            record.apply_metadata(response.metadata)
-            record.ai_extracted = snapshot_metadata(response.metadata)
-        return record
+
+    def apply_analysis(
+        self,
+        status: DocumentStatus,
+        metadata: Optional[DocumentMetadata],
+        error_message: Optional[str],
+    ) -> None:
+        """解析結果を反映する。メタデータがあれば AI 抽出値のスナップショットも残す。"""
+        self.status = status.value
+        self.error_message = error_message
+        if metadata is not None:
+            self.apply_metadata(metadata)
+            self.ai_extracted = snapshot_metadata(metadata)
 
     def apply_metadata(self, metadata: DocumentMetadata) -> None:
         """メタデータの各項目をレコードへ反映する。"""
@@ -145,8 +156,10 @@ class DocumentRecord(Base):
         self.error_message = None
 
     def to_metadata(self) -> Optional[DocumentMetadata]:
-        """レコードを DocumentMetadata に戻す。OCR 失敗で値が無ければ None。"""
-        if self.status == DocumentStatus.FAILED.value and self.document_type is None:
+        """レコードを DocumentMetadata に戻す。解析前や OCR 失敗で値が無ければ None。"""
+        if self.status == DocumentStatus.PENDING.value:
+            return None
+        if self.status == DocumentStatus.FAILED.value and self.ai_extracted is None:
             return None
         return DocumentMetadata(
             document_type=self.document_type,
