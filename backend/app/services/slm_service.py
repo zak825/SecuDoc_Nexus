@@ -40,6 +40,17 @@ REQUIRED_KEYS = ("document_type", "issue_date")
 MAX_OCR_CHARS = 4000
 # NFR-02: 抽出失敗時は自動で1回だけリトライする（最大2回試行）。
 MAX_ATTEMPTS = 2
+# 1回目は決定的に出力させる。
+FIRST_ATTEMPT_TEMPERATURE = 0.0
+# 再試行時は同一出力の繰り返しを避けるため、わずかに温度を上げる。
+RETRY_TEMPERATURE = 0.2
+# 再試行時にプロンプト末尾へ付け足す補足指示。
+RETRY_INSTRUCTION = (
+    "\n\n注意: 前回の出力はJSONとして不正、または必須項目が欠けていました。"
+    "document_type, issue_date, document_number, sender, recipient の5つのキーを"
+    "すべて含むJSONオブジェクトだけを出力してください。説明文やコードブロックは禁止です。"
+    "document_type と issue_date はOCRテキストを再確認して可能な限り埋めてください。"
+)
 
 
 class SLMService:
@@ -68,7 +79,11 @@ class SLMService:
         )
         return ocr_text[:MAX_OCR_CHARS]
 
-    def _build_payload(self, ocr_text: str) -> dict[str, Any]:
+    def _build_payload(self, ocr_text: str, is_retry: bool = False) -> dict[str, Any]:
+        """Ollama /api/generate へ送るペイロードを組み立てる。
+
+        is_retry が True のときは補足指示を付け、温度を RETRY_TEMPERATURE に上げる。
+        """
         ocr_text = self._trim_ocr_text(ocr_text)
         prompt = (
             "次のOCRテキストからメタデータを抽出し、JSONのみを出力してください。\n\n"
@@ -76,13 +91,16 @@ class SLMService:
             f"{ocr_text}\n"
             "=== OCRテキスト終了 ==="
         )
+        if is_retry:
+            prompt += RETRY_INSTRUCTION
+        temperature = RETRY_TEMPERATURE if is_retry else FIRST_ATTEMPT_TEMPERATURE
         return {
             "model": settings.OLLAMA_MODEL,
             "system": SYSTEM_PROMPT,
             "prompt": prompt,
             "format": "json",
             "stream": False,
-            "options": {"temperature": 0.0},
+            "options": {"temperature": temperature},
         }
 
     async def _post(self, payload: dict[str, Any]) -> httpx.Response:
@@ -194,10 +212,10 @@ class SLMService:
             logger.warning("OCRテキストが空のためSLM解析をスキップします。")
             return {}
 
-        payload = self._build_payload(ocr_text)
         best_result: dict[str, Optional[str]] = {}
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
+            payload = self._build_payload(ocr_text, is_retry=attempt > 1)
             result = await self._request_once(payload)
 
             if not self._is_insufficient(result):

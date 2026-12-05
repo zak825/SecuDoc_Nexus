@@ -73,11 +73,11 @@ backend/
 
 ## 6. 現在のタスク（上から順に）
 
-1. `slm_service.py`：JSON 抽出失敗時の自動1回リトライ（パース結果が空、または `document_type` と `issue_date` が両方 `None` のとき）
-2. `slm_service.py`：`MAX_OCR_CHARS = 4000` でトリミング
-3. `pipeline_service.py`：ファイル実体の保存、標準リネーム規則、`approve_and_move_document`（コピー→検証→削除）
-4. SQLAlchemy の `DocumentRecord`（`sqlite:///./storage/secudoc.db`、ステータス5種・メタデータ・`is_manually_corrected`・`uploaded_by`・`approved_by`）と、`documents.py` の `POST /upload`・`GET /{document_id}`・`POST /{document_id}/approve`・`GET /` を実ロジックへ結合
-5. `ocr_service.py`：`OcrEngine.extract_text(file_bytes, content_type) -> str` を定義し、既存処理を `AzureDocumentIntelligenceEngine` として切り出し。`OCR_ENGINE` 環境変数で切替（`LocalOcrEngine` は Phase 2）
+1. [x] `slm_service.py`：JSON 抽出失敗時の自動1回リトライ（パース結果が空、または `document_type` と `issue_date` が両方 `None` のとき） — 完了（2026-12-05、再試行時は補足指示＋温度0.2、`backend/tests/test_slm_service.py`）
+2. [x] `slm_service.py`：`MAX_OCR_CHARS = 4000` でトリミング — 実装済みを確認、テスト追加（2026-12-05）
+3. [ ] `pipeline_service.py`：ファイル実体の保存、標準リネーム規則、`approve_and_move_document`（コピー→検証→削除）
+4. [ ] SQLAlchemy の `DocumentRecord`（`sqlite:///./storage/secudoc.db`、ステータス5種・メタデータ・`is_manually_corrected`・`uploaded_by`・`approved_by`）と、`documents.py` の `POST /upload`・`GET /{document_id}`・`POST /{document_id}/approve`・`GET /` を実ロジックへ結合
+5. [ ] `ocr_service.py`：`OcrEngine.extract_text(file_bytes, content_type) -> str` を定義し、既存処理を `AzureDocumentIntelligenceEngine` として切り出し。`OCR_ENGINE` 環境変数で切替（`LocalOcrEngine` は Phase 2）
 
 以降（Phase 1 残り）：認証・権限、非同期キュー、簡易UI。Phase 2：2画面対比UI、出力機能、Docker Compose 配布・オフラインパッケージ、ローカルOCR、GPU自動検出。
 
