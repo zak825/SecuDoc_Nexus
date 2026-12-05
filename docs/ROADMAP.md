@@ -56,7 +56,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 ## Phase 1：バックエンド完成（12/6〜12/20）
 
-### [ ] P1-00 持ち越し確認と環境準備（1h・手作業あり）
+### [x] P1-00 持ち越し確認と環境準備（1h・手作業あり）
+- **完了：2026-12-05（実績 0.2h）。push 済み・color-palette 配置済み・requirements 分割済みを確認したのみ。P1-01〜P1-03 の実装済み項目もこのとき確認した。**
 - ローカルに main へ push していない変更があれば先に push する。以下の P1-01〜P1-03 で「実装済み」と判明した項目は、確認だけして完了にする。
 - 【手作業】プロジェクト資料の `design/color-palette.md` を `docs/design/color-palette.md` にコピーする。
 - `requirements.txt` を本番用と開発用（`requirements-dev.txt`：pytest, pytest-asyncio, respx など）に分ける。
