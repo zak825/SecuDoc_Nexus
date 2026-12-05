@@ -1,0 +1,251 @@
+# SecuDoc_Nexus 実装ロードマップ
+
+- 作成日：2026-12-05（GitHub main の状態をもとに作成）
+- 使い方：Claude Code には「P1-03 をやって」のようにタスクIDで指示する。着手時に該当タスクを読み、完了したら `[ ]` を `[x]` にして完了日と実績時間を書き込む。
+- 見積の前提：平時 1日2.5h、冬休み 1日7.5h（12/31〜1/2 は休み）。
+
+| フェーズ | 期間 | 使える時間 | 計画工数 | 予備 |
+|---|---|---|---|---|
+| Phase 1：バックエンド完成 | 12/6〜12/20 | 約37h | 40h | −3h（あふれた分は冬休み初日へ） |
+| Phase 2：UI・配布パッケージ | 12/21〜1/10 | 約135h | 112h | 約23h |
+| Phase 3：仕上げ | 1/11〜1/31 | 約50h | 47h | 約3h |
+| Phase 4：発表直前〜当日 | 2月 | ― | ― | ― |
+
+---
+
+## 共通で守ること（全タスクの完了条件）
+
+- 新しいコードには pytest のテストを付け、`pytest` がすべて通ること。フロントエンドは `npm run lint` と `npm run build` が通ること。
+- 外部への通信を増やさない。Ollama・OCR・DB 以外への HTTP 通信をアプリに追加しない。
+- API のエラー応答に例外メッセージ・内部パス・スタックトレースを含めない（詳細はログへ、利用者には定型文とエラーコード）。
+- 1タスク＝1コミット。スキーマ変更は Alembic のマイグレーションとセットにする（P1-04 以降）。
+
+## API 一覧（最終形。各タスクはこの名前に合わせる）
+
+| メソッド | パス | 権限 | 追加タスク |
+|---|---|---|---|
+| POST | `/api/v1/auth/login` ・ `/logout` ・ `/change-password` | ― / ログイン済 | P1-05 |
+| GET | `/api/v1/auth/me` | ログイン済 | P1-05 |
+| GET・POST | `/api/v1/users`、PATCH `/users/{id}`、POST `/users/{id}/reset-password` | 管理者 | P1-05 |
+| POST | `/api/v1/documents/upload`（202・PENDING を返す） | 登録担当 | P1-08 |
+| GET | `/api/v1/documents`、`/documents/{id}` | ログイン済 | 既存→P1-06 |
+| GET | `/api/v1/documents/{id}/file` | ログイン済 | P2-03 |
+| PATCH | `/api/v1/documents/{id}/metadata`（下書き保存） | 承認者 | P2-03 |
+| POST | `/api/v1/documents/{id}/destination-preview` | 承認者 | P2-03 |
+| POST | `/api/v1/documents/{id}/approve` | 承認者 | 既存→P1-06 |
+| POST | `/api/v1/documents/approve-bulk` | 承認者 | P2-03 |
+| POST | `/api/v1/documents/{id}/retry`（FAILED の再処理） | 登録担当 | P1-08 |
+| GET | `/api/v1/exports/ledger.csv`、`/exports/approved.zip` | 承認者・管理者 | P2-07 |
+| GET | `/api/v1/approved`、`/approved/{id}`、`/approved/{id}/file`（APIトークン可） | 承認者・APIトークン | P2-07 |
+| GET | `/api/v1/audit-logs` | 管理者 | P1-06 / P2-08 |
+| GET | `/api/v1/system/info`（OCRエンジン・モデル・GPU有無・バージョン） | ログイン済 | P2-03 / P2-11 |
+| GET | `/health` | 認証なし | P2-03 |
+
+## ステータス遷移（正）
+
+```text
+upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APPROVED
+                  ├→ NEEDS_REVIEW ──────(修正して承認)───→ APPROVED
+                  └→ FAILED ─(retry)→ PENDING
+```
+
+- 承認前のファイルは `storage/QUARANTINE/` に置く。正式フォルダ `storage/APPROVED/<文書種別>/` に入るのは APPROVED だけ。
+- 一括承認の対象は AWAITING_APPROVAL のみ。NEEDS_REVIEW は1件ずつ画面で確認して承認する。
+
+---
+
+## Phase 1：バックエンド完成（12/6〜12/20）
+
+### [ ] P1-00 持ち越し確認と環境準備（1h・手作業あり）
+- ローカルに main へ push していない変更があれば先に push する。以下の P1-01〜P1-03 で「実装済み」と判明した項目は、確認だけして完了にする。
+- 【手作業】プロジェクト資料の `design/color-palette.md` を `docs/design/color-palette.md` にコピーする。
+- `requirements.txt` を本番用と開発用（`requirements-dev.txt`：pytest, pytest-asyncio, respx など）に分ける。
+
+### [ ] P1-01 承認前の文書を正式フォルダに入れない（最優先・3h）
+- 現状の問題：確信度が高い文書が処理の時点で `APPROVED/` に書き込まれ、ステータスは `PENDING` のまま。`DocumentStatus` に `AWAITING_APPROVAL` がない。HITL の原則と FR-04 に反する。
+- `schemas/document.py`：`DocumentStatus` に `AWAITING_APPROVAL` を追加して5種にする。
+- `pipeline_service.py`：
+  - `process_document` は確信度にかかわらず `storage/QUARANTINE/{document_id[:8]}_{safe_filename}` に保存する。ステータスは、確信度が閾値以上かつ必須項目がそろっていれば `AWAITING_APPROVAL`、そうでなければ `NEEDS_REVIEW` とする。
+  - `build_destination_path` は承認時だけに使う関数とし、引数から `needs_review` の分岐をなくす。
+  - 生成した最終パスを `resolve()` で確認し、`STORAGE_BASE_DIR` 配下でなければ例外とする。
+- `error_message` に例外の文字列を入れない（定型文にし、詳細はログへ出す）。
+- 完了条件：高確信度・低確信度・SLM失敗の3パターンで、ファイルが QUARANTINE にあり、APPROVED が空であることをテストで確認する。
+
+### [ ] P1-02 テスト基盤と既存サービスのテスト（4h）
+- `backend/tests/` を作成する。`conftest.py` には、tmp_path を保存先にした設定、インメモリ SQLite、`TestClient`、Ollama と OCR のモックを用意する。
+- テスト対象：
+  - `slm_service`：リトライが2回で止まること、4,000文字トリミング、壊れた JSON の切り出し。
+  - `validation_service`：和暦（令和元年・R6・平成31年など）、確信度の境界値 0.85。
+  - `pipeline_service`：コピー→検証→削除。サイズ不一致のとき元ファイルが残ること。パストラバーサル（`../` を含む sender など）。
+- 完了条件：`pytest` が通り、上の各項目に少なくとも1件ずつテストがあること。
+
+### [ ] P1-03 OCR アダプタ化（持ち越し・3h）
+- `ocr_service.py` に抽象クラス `OcrEngine.extract_text(file_bytes: bytes, content_type: str) -> str` を定義する。
+- 既存の処理を `AzureDocumentIntelligenceEngine` として切り出す。可能なら SDK を `azure-ai-formrecognizer` から後継の `azure-ai-documentintelligence` に移行する（1時間で終わらなければ見送り）。
+- `FakeOcrEngine` を作る。固定テキストを返し、開発とテスト専用。`APP_ENV=production` では選べないようにする。
+- `OCR_ENGINE`（`azure` / `local` / `fake`）で切り替える `get_ocr_engine()` を作る。`local` は Phase 2 まで `NotImplementedError` ではなく「未対応」という設定エラーを返す。
+- `OLLAMA_MODEL` の既定値を `llama3:8b-instruct-q4_K_M` に直す。`.env.example` も更新する。
+
+### [ ] P1-04 Alembic 導入（2h）
+- `backend/alembic/` を作り、現行の `documents` テーブルを初期マイグレーションにする。`init_db()` の `create_all` は廃止し、起動時に `alembic upgrade head` を実行する。
+- SQLite では WAL モードを有効にする（ワーカーと API の同時書き込み対策）。
+
+### [ ] P1-05 認証とユーザー管理（10h）
+- `users` テーブル：id, username（一意）, display_name, password_hash, role（`REGISTRAR` / `APPROVER` / `ADMIN`）, is_active, must_change_password, failed_login_count, locked_until, created_at, updated_at。
+- パスワードは argon2-cffi でハッシュ化する。JWT は PyJWT（HS256）で作り、`JWT_SECRET` は環境変数から読む。有効期限は8時間とし、リフレッシュトークンは作らない。
+- Cookie は HttpOnly・SameSite=Strict・Secure にする。Secure は `COOKIE_SECURE` で切り替え、開発時だけ false にする。
+- CSRF 対策：ダブルサブミット方式（`csrf_token` Cookie と `X-CSRF-Token` ヘッダーの一致を確認）。GET 以外のすべての API に適用する。
+- ログインに5回失敗したら15分ロックする。`must_change_password` が true の間は、`/auth/change-password` と `/auth/me` 以外を 403 にする。
+- 初期管理者は CLI で作る：`python -m app.cli create-admin --username admin`（パスワードは対話入力）。セルフサインアップは作らない。
+- 権限チェック用の依存関数 `require_roles(...)` を作る。
+- 完了条件：ログイン成功と失敗、ロック、CSRF 欠落時の 403、権限外の 403、初回パスワード変更の強制をテストで確認する。
+
+### [ ] P1-06 職務分離と監査ログ（5h）
+- `documents` に uploaded_by, approved_by（users.id）, approved_at, ai_extracted（AI抽出時点のメタデータの JSON スナップショット）を追加する。
+- `audit_logs` テーブル：id, actor_id, action（`LOGIN` / `LOGIN_FAILED` / `UPLOAD` / `EXTRACTED` / `METADATA_UPDATED` / `APPROVED` / `RETRY` / `FILE_VIEWED` / `EXPORTED` / `USER_CREATED` / `USER_UPDATED`）, document_id, detail（変更前後の差分 JSON）, created_at。追記専用とし、更新・削除の API は作らない。
+- 承認：
+  - `uploaded_by == 承認者` なら 403 にする（職務分離）。
+  - 対象のステータスが AWAITING_APPROVAL か NEEDS_REVIEW でなければ 409 にする。二重承認を防ぐため、ステータスは条件付き UPDATE で切り替える。
+  - `is_manually_corrected` は `ai_extracted` と承認時の値を比べて判定する。今は常に true になっている。
+- `GET /api/v1/audit-logs`（管理者、期間・操作・文書IDで絞り込み）。
+
+### [ ] P1-07 アップロード検証の強化（2h）
+- マジックバイトで実際の形式を判定し（PDF・PNG・JPEG・TIFF）、拡張子と食い違えば 400 にする。
+- `MAX_UPLOAD_MB`（既定20）を超えたら 413 にする。
+- PDF は pypdf で開けるか、暗号化されていないかを確認する。破損していれば 400 とし、FR-01 の事前エラー判定を満たす。
+
+### [ ] P1-08 非同期キュー（6h）
+- `POST /upload` はファイルを QUARANTINE に保存し、`PENDING` のレコードを作って 202 を即座に返す。
+- アプリの lifespan で `asyncio.Queue` とワーカーを起動する。同時実行数は `OLLAMA_MAX_CONCURRENCY`（既定1）で決める。Redis や Celery は使わない。
+- 起動時に `PENDING` のまま残っているレコードをキューに積み直す（クラッシュからの復旧）。
+- 1件あたりの処理時間の上限は `PROCESS_TIMEOUT_SEC`（既定300）とし、超えたら `FAILED` にする。
+- `POST /{id}/retry` で FAILED の文書を PENDING に戻して再投入する。
+- 完了条件：アップロード直後は PENDING、ワーカーの処理後は AWAITING_APPROVAL か NEEDS_REVIEW になることを、モックを使ったテストで確認する。
+
+### [ ] P1-09 【手作業】Azure VM 構築と実機での疎通確認（4h）
+- 元の STEP 4〜6 を行う：VM 作成、Docker と Ollama の導入、モデル取得、`nslookup` で Private Endpoint が `10.0.2.x` に解決されることの確認。
+- 実際の Document Intelligence と Ollama で、ダミー文書3件を Swagger UI から流す。1件あたりの処理時間を記録する（プレゼンで使う数値になる）。
+- 【今週中に確認】GPU クォータ申請の結果。Azure for Students では GPU クォータが通らないこともある。通っていなければ P2-13 の代替案に切り替える。
+
+> Phase 1 では簡易 UI を作らず、Swagger UI で動作を確認する（当初の計画からの変更）。Streamlit で簡易 UI を作ってから Phase 2 で Next.js に作り直すと二度手間になるためで、UI は Phase 2 で Next.js 一本に絞る。
+
+---
+
+## Phase 2：UI・出力・配布パッケージ（12/21〜1/10）
+
+目安の順序：第1週（12/21〜27）に P2-01〜P2-06、第2週（12/28〜30・1/3）に P2-10 と P2-07、第3週（1/4〜10）に P2-08・P2-09・P2-11〜P2-13。
+
+### [ ] P2-01 ダミー文書セットと精度評価スクリプト（6h）
+- 自作の架空の公文書を20〜30件作る（4種別、和暦と西暦、スキャン風の画像を含む）。実在の公文書や個人情報は使わない。
+- `eval/expected.json` に正解を書き、`python -m eval.run` で項目別の正答率・振り分け結果・1件あたりの処理時間を CSV に出す。
+- この数値はプレゼンに使う（例：「5項目の抽出精度 ○%、要確認への振り分け ○%」）。
+
+### [ ] P2-02 抽出精度の改善（6h）
+- Ollama の structured outputs（`format` に JSON Schema を渡す方式）を試し、リトライ率を比べる。
+- モデルを比べる：`llama3:8b-instruct-q4_K_M` と `qwen2.5:7b-instruct-q4_K_M`（日本語に強く、Apache 2.0）。精度と速度で採用モデルを決め、ドキュメントに根拠を残す。
+- `validation_service` の項目ごとの判定（OCR テキストに値が含まれるか）を `field_checks` として API で返す。2画面 UI で疑わしい項目を強調表示するのに使う。
+
+### [ ] P2-03 文書 API の拡張（6h）
+- `GET /{id}/file`：DB のパスを保存ルート配下か検証してから返す。`Content-Disposition: inline`（RFC 5987 の filename*）と `X-Content-Type-Options: nosniff` を付ける。閲覧は監査ログに残す。
+- `PATCH /{id}/metadata`（下書き保存）、`POST /{id}/destination-preview`（標準ファイル名と保存先パスを返す。命名ロジックはバックエンドだけに置く）。
+- `POST /approve-bulk`：対象は AWAITING_APPROVAL のみ。職務分離は1件ずつ判定し、結果を成功と失敗の一覧で返す。
+- `GET /health`、`GET /system/info`。
+
+### [ ] P2-04 Next.js 基盤とログイン画面（10h）
+- `frontend/` に Next.js（App Router・TypeScript strict・`output: "standalone"`）と Tailwind CSS を導入する。色は `docs/design/color-palette.md` のトークンだけを theme に定義し、それ以外の色は使わない。
+- API は、ブラウザから同一オリジンの `/api` を呼ぶ構成に限る（開発時は `next.config` の rewrites で FastAPI に転送）。サーバー側の fetch や Server Actions から認証付き API を呼ばない。
+- API の型は `openapi-typescript` で FastAPI の OpenAPI から生成する。
+- 画面：ログイン、初回パスワード変更、共通ヘッダー（ユーザー名・権限・ログアウト）、権限に応じたメニュー。
+
+### [ ] P2-05 文書一覧・アップロード画面（8h）
+- ドラッグ＆ドロップで複数アップロードする（1ファイルずつ API を呼ぶ）。
+- 一覧：ステータスバッジ（淡い背景＋濃い文字、アイコンかラベルを必ず付ける）、確信度、登録者、日時、ステータスでの絞り込みを表示する。PENDING があるあいだは5秒ごとにポーリングする。
+- AWAITING_APPROVAL をチェックボックスで選び、一括承認する（承認者のみ）。結果は成功と失敗の件数で表示する。
+
+### [ ] P2-06 2画面対比 UI（14h）
+- 左側：プレビュー。PDF はブラウザ標準のビューア（`/file` を iframe で表示）、画像は拡大縮小できる表示にする。pdf.js は必要になってから入れる。
+- 右側：5項目のフォーム、確信度、`field_checks` で疑わしい項目の強調、標準ファイル名と保存先のプレビュー（入力のたびに destination-preview を呼ぶ。debounce あり）。
+- 操作：下書き保存、「承認して移動」（主要ボタンは1つ、`--color-approved-strong`）、次の文書へ移動。NEEDS_REVIEW で必須項目が空なら承認できない。
+- 職務分離に当たる場合（自分で登録した文書）は承認ボタンを無効にし、理由を表示する。
+
+### [ ] P2-07 出力機能（10h）
+- 文書台帳 CSV：BOM 付き UTF-8 で出力し、先頭が `= + - @`（タブ・CR を含む）のセルは先頭に `'` を付けて無害化する。期間と種別で絞り込める。
+- ZIP：`<文書種別>/<標準ファイル名>` の構成でストリーミング出力する。UTF-8 のファイル名フラグを付ける。
+- 承認時に、APPROVED に置いた PDF のプロパティへメタデータを書き込む（pypdf。画像は対象外）。
+- `/approved` 系 API と API トークン：管理者が発行する読み取り専用トークン（DB にはハッシュだけを保存）を Bearer で受け付け、外部システムとの連携用にする。
+- 出力したことは監査ログに残す。
+
+### [ ] P2-08 管理画面（6h）
+- ユーザー管理：一覧、作成、権限の変更、無効化、パスワードの初期化。
+- 監査ログの閲覧：期間・操作・ユーザー・文書で絞り込めるようにし、文書詳細から履歴へ移動できるようにする。展示でSIerに見せる場面なので、見やすさを優先する。
+- API トークンの発行と失効。
+
+### [ ] P2-09 ローカル OCR エンジン（12h）
+- `ocr-local/` に YomiToku を包んだ小さな FastAPI サービスを作り、別コンテナにする。`LocalOcrEngine` はそこを httpx で呼ぶ。
+- PDF の画像化には pypdfium2 を使う（poppler 不要）。モデルの重みはイメージのビルド時に取得し、実行時にはネットワークへ出ない。
+- 実測：CPU で1ページあたりの時間とメモリ使用量を測る。Ollama と同時に動かして 16GB に収まらなければ、ローカル OCR 構成の推奨メモリを 32GB として動作要件に書く。
+- 代替案：重すぎる場合は Tesseract（jpn、Apache 2.0）を軽量構成として用意する。ライセンス面でも製品化しやすい。
+
+### [ ] P2-10 Docker 化と Compose（16h）
+- `deploy/compose.yml` のサービス：proxy（Caddy、`tls internal` による TLS 1.2/1.3）、frontend、backend（ワーカーを含む）、ollama、db（PostgreSQL 16）、ocr-local（profile `local-ocr`）。
+- 公開ポートは proxy の 443 だけにする。ollama・db・ocr-local は `internal: true` のネットワークに置き、インターネットへ出られない構成にする。これが Zero Outbound の実証になる。
+- backend と frontend はマルチステージビルドで作り、root 以外のユーザーで実行する。各サービスに healthcheck を付ける。
+- `deploy/install.sh`：`.env` の生成（JWT_SECRET などはランダム生成）、マイグレーション、初期管理者の作成案内。
+- 開発とテストは SQLite のまま、Compose では PostgreSQL を使う。両方でマイグレーションが通ることを確認する。
+- 以降のタスクでは、Compose で起動できる状態を保つ。
+
+### [ ] P2-11 GPU 自動検出（4h）
+- `deploy/compose.gpu.yml`（ollama と ocr-local に NVIDIA デバイスを割り当てる）を作る。`install.sh` で `nvidia-smi` と Docker の nvidia ランタイムの有無を確認し、あれば自動的に重ねて起動する。
+- `/system/info` で GPU 利用の有無（Ollama の `/api/ps` の `size_vram`）を返し、管理画面と画面のフッターに表示する。
+
+### [ ] P2-12 オフライン導入パッケージ（8h）
+- `deploy/build-offline-package.sh`：`docker save` でイメージを保存し、Ollama のモデルディレクトリ・OCR の重み・`install.sh`・SHA256 チェックサムをまとめて1つの tar にする。
+- `install.sh --offline` では `docker load` で読み込んでから起動する。
+- 検証：Azure VM の NSG でインターネットへの外向き通信をすべて拒否した状態でクリーンにインストールし、全機能が動くことを確認する。
+
+### [ ] P2-13 【手作業】GPU 検証スポット（1〜2日・6h）
+- GPU VM（`Standard_NC4as_T4_v3` など）を起動し、NVIDIA ドライバーと nvidia-container-toolkit を入れ、同じイメージで GPU が自動検出されることを確認する。精度評価スクリプトで処理時間を CPU と比べ、終わったらすぐ割り当てを解除する。
+- クォータが通らなかった場合：GPU デモはやめ、CPU 構成の実測値と「GPU ありの場合の想定」を資料で示す。手元に NVIDIA GPU 搭載 PC があれば、そこで代わりに検証する。
+
+---
+
+## Phase 3：仕上げ（1/11〜1/31）
+
+### [ ] P3-01 クリーン環境での結合テスト（10h）
+- オフラインパッケージから導入し、登録→抽出→確認・修正→承認→CSV・ZIP 出力→監査ログ確認の流れを、3つの権限で一通り試す。
+- セキュリティ確認チェックリストを作る：パストラバーサル、CSV インジェクション、CSRF、権限の迂回、職務分離の迂回、未ログインでのファイル取得。結果を `docs/security-check.md` に残す。
+
+### [ ] P3-02 導入手順書・動作要件・運用手順（6h）
+- `docs/install/`：最小構成と推奨構成、オンライン導入とオフライン導入、Azure 参照構成（VNet と Private Endpoint）、バックアップ（pg_dump と storage）、アップデート、トラブルシュート。
+
+### [ ] P3-03 API 仕様の整備（3h）
+- OpenAPI の説明・例・タグを整え、`docs/api/openapi.json` に書き出す。API トークンを使った連携サンプル（curl・Python）を付ける。
+
+### [ ] P3-04 README とアーキテクチャ図（4h）
+- 構成図（閉域の境界・コンテナ・データの流れ）、画面キャプチャ、技術選定の理由、精度評価の結果を載せる。
+
+### [ ] P3-05 プレゼン資料（12h）
+### [ ] P3-06 デモ動画（8h）
+- 2本作る：Azure 参照構成（Document Intelligence＋Private Endpoint）と、オンプレ構成（ローカル OCR・外向き通信を遮断した状態）。
+
+### [ ] P3-07 デモシナリオとリハーサル（4h）
+
+---
+
+## Phase 4：発表直前〜当日（2月）
+
+- [ ] P4-01 1週間前：GPU VM（または CPU VM）で本番デモ環境を作り、ダミー文書を投入してリハーサルする。
+- [ ] P4-02 会場のネットワークが使えない場合に備える：ノートPCでローカル OCR 構成をすべて動かし（外部通信なしで完結）、動画も用意する。
+- [ ] P4-03 当日の後片付け：GPU VM の割り当て解除、Azure のコストを確認する。
+
+---
+
+## 遅れた場合に削る順番
+
+1. P2-07 の API トークン（`/approved` はログインした承認者だけが使える形に縮小）
+2. P2-07 の PDF プロパティ書き込み
+3. P2-13 の GPU 検証（CPU の実測値と動画で代替）
+4. P2-09 のローカル OCR を Tesseract に置き換える（YomiToku は見送り）
+5. P2-08 の監査ログ画面を一覧表示だけにする
+
+削らないもの：P1-01（承認前隔離）、認証と職務分離、2画面対比 UI、Docker Compose での導入。この4つが「外に出さない。最後は人が決める。」を実証する部分になる。
