@@ -6,7 +6,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class DocumentStatus(str, Enum):
+    """文書の処理状態。AI は APPROVED にせず、確定は必ず人が行う。"""
+
     PENDING = "PENDING"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
     NEEDS_REVIEW = "NEEDS_REVIEW"
     APPROVED = "APPROVED"
     FAILED = "FAILED"

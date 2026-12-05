@@ -14,6 +14,7 @@ from app.schemas.document import (
     DocumentStatus,
 )
 from app.services.pipeline_service import (
+    ApprovalValidationError,
     DocumentPipelineService,
     FileMoveError,
     get_pipeline_service,
@@ -135,6 +136,8 @@ async def approve_document(
             current_path=record.destination_path,
             metadata=approved_metadata,
         )
+    except ApprovalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         logger.warning("承認対象のファイルがありません: id=%s %s", document_id, exc)
         raise HTTPException(

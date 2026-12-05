@@ -3,7 +3,7 @@ import logging
 import re
 import shutil
 import uuid
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Optional
 
 from app.core.config import settings
@@ -18,7 +18,10 @@ from app.services.validation_service import ValidationService
 
 logger = logging.getLogger(__name__)
 
+# 承認前の隔離領域。AI の判定結果に関わらず、承認されるまではここから出さない。
+AWAITING_APPROVAL_DIR = "AWAITING_APPROVAL"
 NEEDS_REVIEW_DIR = "NEEDS_REVIEW"
+# 承認後の保存先。人が承認したときだけ移動する。
 APPROVED_DIR = "APPROVED"
 UNKNOWN_TYPE_DIR = "未分類"
 UNKNOWN_VALUE = "不明"
@@ -30,6 +33,14 @@ class FileMoveError(RuntimeError):
     """ファイル移動の検証に失敗した（元ファイルは保持されている）。"""
 
 
+class UnsafePathError(FileMoveError):
+    """保存ルートの外を指すパスが組み立てられた（パストラバーサルの疑い）。"""
+
+
+class ApprovalValidationError(ValueError):
+    """承認に必要なメタデータ（文書種別・発行日）が欠けている。"""
+
+
 def sanitize_path_segment(value: Optional[str], fallback: str) -> str:
     """フォルダ名・ファイル名に使えない文字を取り除き、空なら fallback を返す。"""
     if not value:
@@ -38,28 +49,36 @@ def sanitize_path_segment(value: Optional[str], fallback: str) -> str:
     return cleaned or fallback
 
 
-def _storage_base() -> PurePosixPath:
-    return PurePosixPath(Path(settings.STORAGE_BASE_DIR).as_posix())
+def storage_root() -> Path:
+    """保存ルート（STORAGE_BASE_DIR）の絶対パスを返す。"""
+    return Path(settings.STORAGE_BASE_DIR).resolve()
 
 
-def build_standardized_filename(
-    metadata: DocumentMetadata,
-    original_filename: str,
-    document_id: str,
-) -> str:
-    """保存用の標準ファイル名を返す。
+def ensure_within_storage(path: Path) -> Path:
+    """path を解決し、保存ルート配下であることを検証して返す。
 
-    - needs_review=False: {issue_date}_{sender}_{document_type}_{document_number}{ext}
-      （None の項目は「不明」で埋める）
-    - needs_review=True : {document_id[:8]}_{元のファイル名}（衝突防止）
+    配下でなければ UnsafePathError を送出する。
     """
+    root = storage_root()
+    resolved = path.resolve()
+    if resolved != root and not resolved.is_relative_to(root):
+        raise UnsafePathError(f"保存ルートの外を指すパスは扱えません: {resolved}")
+    return resolved
+
+
+def build_quarantine_filename(original_filename: str, document_id: str) -> str:
+    """承認前の隔離領域で使うファイル名 {document_id[:8]}_{safe_filename} を返す。"""
     original_name = Path(original_filename).name or "document"
     safe_original = sanitize_path_segment(original_name, "document")
+    return f"{document_id[:8]}_{safe_original}"
 
-    if metadata.needs_review:
-        return f"{document_id[:8]}_{safe_original}"
 
-    ext = Path(original_name).suffix.lower()
+def build_standardized_filename(metadata: DocumentMetadata, original_filename: str) -> str:
+    """承認後の標準ファイル名 {issue_date}_{sender}_{document_type}_{document_number}{ext} を返す。
+
+    None の項目は「不明」で埋める。拡張子は元ファイルのものを小文字で引き継ぐ。
+    """
+    ext = Path(Path(original_filename).name).suffix.lower()
     parts = [
         sanitize_path_segment(metadata.issue_date, UNKNOWN_VALUE),
         sanitize_path_segment(metadata.sender, UNKNOWN_VALUE),
@@ -69,18 +88,27 @@ def build_standardized_filename(
     return "_".join(parts) + ext
 
 
-def build_destination_path(
-    metadata: DocumentMetadata,
+def build_quarantine_path(
+    status: DocumentStatus,
     original_filename: str,
     document_id: str,
-) -> str:
-    """要確認なら NEEDS_REVIEW/、確定可能なら APPROVED/<文書種別>/ に振り分ける。"""
-    base = _storage_base()
-    filename = build_standardized_filename(metadata, original_filename, document_id)
-    if metadata.needs_review:
-        return (base / NEEDS_REVIEW_DIR / filename).as_posix()
+) -> Path:
+    """承認前の保存先 storage/<AWAITING_APPROVAL|NEEDS_REVIEW>/{id8}_{name} を返す。"""
+    if status == DocumentStatus.AWAITING_APPROVAL:
+        directory = AWAITING_APPROVAL_DIR
+    elif status == DocumentStatus.NEEDS_REVIEW:
+        directory = NEEDS_REVIEW_DIR
+    else:
+        raise ValueError(f"隔離領域を持たないステータスです: {status.value}")
+    filename = build_quarantine_filename(original_filename, document_id)
+    return ensure_within_storage(storage_root() / directory / filename)
+
+
+def build_approved_path(metadata: DocumentMetadata, original_filename: str) -> Path:
+    """承認後の保存先 storage/APPROVED/<文書種別>/<標準ファイル名> を返す。"""
     type_dir = sanitize_path_segment(metadata.document_type, UNKNOWN_TYPE_DIR)
-    return (base / APPROVED_DIR / type_dir / filename).as_posix()
+    filename = build_standardized_filename(metadata, original_filename)
+    return ensure_within_storage(storage_root() / APPROVED_DIR / type_dir / filename)
 
 
 def _ensure_unique_path(path: Path) -> Path:
@@ -96,17 +124,24 @@ def _ensure_unique_path(path: Path) -> Path:
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
+    """親ディレクトリを作成してバイト列を書き込み、書き込みサイズを検証する。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
+    written = path.stat().st_size
+    if written != len(data):
+        path.unlink(missing_ok=True)
+        raise FileMoveError(f"保存後のサイズが一致しません: expected={len(data)} actual={written}")
 
 
 def _move_file_safely(source: Path, destination: Path) -> None:
-    """コピー → 存在＆サイズ検証 → 元ファイル削除 の順で移動する（NFR-02）。"""
+    """コピー → 存在＆サイズ検証 → 元ファイル削除 の順で移動する（NFR-02）。
+
+    検証に失敗した場合はコピー先を消し、元ファイルは残したまま FileMoveError を送出する。
+    """
     if not source.is_file():
         raise FileNotFoundError(f"移動元ファイルが存在しません: {source}")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-
     shutil.copy2(source, destination)
 
     if not destination.is_file():
@@ -114,10 +149,7 @@ def _move_file_safely(source: Path, destination: Path) -> None:
     source_size = source.stat().st_size
     destination_size = destination.stat().st_size
     if source_size != destination_size:
-        try:
-            destination.unlink()
-        finally:
-            pass
+        destination.unlink(missing_ok=True)
         raise FileMoveError(
             f"コピー後のサイズが一致しません: src={source_size} dst={destination_size}"
         )
@@ -126,7 +158,7 @@ def _move_file_safely(source: Path, destination: Path) -> None:
 
 
 class DocumentPipelineService:
-    """OCR → SLM → 検証 → 保存 を一貫して実行し、承認時のファイル移動も担う。"""
+    """OCR → SLM → 検証 → 隔離保存 を一貫して実行し、承認時のファイル移動も担う。"""
 
     def __init__(
         self,
@@ -143,9 +175,14 @@ class DocumentPipelineService:
         file_bytes: bytes,
         filename: str,
     ) -> DocumentProcessResponse:
+        """文書を解析し、承認前の隔離領域に保存した結果を返す。
+
+        確信度が閾値以上なら AWAITING_APPROVAL、未満または必須項目欠損なら NEEDS_REVIEW。
+        AI の判定だけで APPROVED にはしない（Human-in-the-Loop）。
+        """
         document_id = str(uuid.uuid4())
         safe_filename = Path(filename).name or "document"
-        logger.info("処理開始: id=%s file=%s size=%d", document_id, safe_filename, len(file_bytes))
+        logger.info("処理開始: id=%s size=%d", document_id, len(file_bytes))
 
         try:
             ocr_text = await self.ocr_service.analyze_document(file_bytes)
@@ -157,7 +194,7 @@ class DocumentPipelineService:
                 status=DocumentStatus.FAILED,
                 metadata=None,
                 destination_path=None,
-                error_message=f"OCR処理に失敗しました: {exc}",
+                error_message=f"OCR処理に失敗しました: {type(exc).__name__}",
             )
 
         if not ocr_text.strip():
@@ -166,35 +203,37 @@ class DocumentPipelineService:
         raw_metadata = await self.slm_service.extract_metadata(ocr_text)
         metadata = self.validation_service.validate_and_score(raw_metadata, ocr_text)
 
-        destination = Path(build_destination_path(metadata, safe_filename, document_id))
+        status = (
+            DocumentStatus.NEEDS_REVIEW
+            if metadata.needs_review
+            else DocumentStatus.AWAITING_APPROVAL
+        )
+
         try:
+            destination = build_quarantine_path(status, safe_filename, document_id)
             destination = await asyncio.to_thread(_ensure_unique_path, destination)
             await asyncio.to_thread(_write_bytes, destination, file_bytes)
-        except OSError as exc:
-            logger.exception("ファイル保存に失敗しました: id=%s dest=%s", document_id, destination)
+        except (OSError, FileMoveError) as exc:
+            logger.exception("ファイル保存に失敗しました: id=%s", document_id)
             return DocumentProcessResponse(
                 document_id=document_id,
                 filename=safe_filename,
                 status=DocumentStatus.FAILED,
                 metadata=metadata,
                 destination_path=None,
-                error_message=f"ファイル保存に失敗しました: {exc}",
+                error_message=f"ファイル保存に失敗しました: {type(exc).__name__}",
             )
 
-        status = (
-            DocumentStatus.NEEDS_REVIEW if metadata.needs_review else DocumentStatus.PENDING
-        )
         error_message = None
         if not raw_metadata:
             error_message = "SLMからメタデータを取得できなかったため要確認として登録しました。"
 
         destination_str = destination.as_posix()
         logger.info(
-            "処理完了: id=%s status=%s confidence=%.2f dest=%s",
+            "処理完了: id=%s status=%s confidence=%.2f",
             document_id,
             status.value,
             metadata.confidence_score,
-            destination_str,
         )
         return DocumentProcessResponse(
             document_id=document_id,
@@ -216,28 +255,26 @@ class DocumentPipelineService:
 
         移動は「コピー → 存在＆サイズ検証 → 元ファイル削除」の順で行い、
         検証に失敗した場合は元ファイルを残したまま例外を送出する。
+        文書種別・発行日が欠けていれば ApprovalValidationError を送出する。
         """
+        if not metadata.document_type or not metadata.issue_date:
+            raise ApprovalValidationError("承認には document_type と issue_date が必要です。")
         if not current_path:
             raise FileNotFoundError("移動元ファイルのパスが記録されていません。")
 
-        approved_metadata = metadata.model_copy(
-            update={"needs_review": False, "confidence_score": 1.0}
-        )
-        source = Path(current_path)
-        destination = Path(
-            build_destination_path(approved_metadata, original_filename, document_id)
-        )
+        source = ensure_within_storage(Path(current_path))
+        destination = build_approved_path(metadata, original_filename)
 
-        if source.resolve() == destination.resolve():
+        if source == destination:
             if not source.is_file():
                 raise FileNotFoundError(f"移動元ファイルが存在しません: {source}")
-            logger.info("移動先が現在地と同一のため移動をスキップ: %s", source)
+            logger.info("移動先が現在地と同一のため移動をスキップ: id=%s", document_id)
             return destination.as_posix()
 
         destination = await asyncio.to_thread(_ensure_unique_path, destination)
         await asyncio.to_thread(_move_file_safely, source, destination)
 
-        logger.info("承認移動完了: id=%s %s -> %s", document_id, source, destination)
+        logger.info("承認移動完了: id=%s -> %s", document_id, destination)
         return destination.as_posix()
 
 
