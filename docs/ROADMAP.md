@@ -95,7 +95,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `backend/alembic/` を作り、現行の `documents` テーブルを初期マイグレーションにする。`init_db()` の `create_all` は廃止し、起動時に `alembic upgrade head` を実行する。
 - SQLite では WAL モードを有効にする（ワーカーと API の同時書き込み対策）。
 
-### [ ] P1-05 認証とユーザー管理（10h）
+### [x] P1-05 認証とユーザー管理（10h）
+- **完了：2026-12-05（実績 2.5h）。users テーブル（0002）、Argon2・JWT の HttpOnly Cookie、ダブルサブミット CSRF（/auth/login だけ対象外）、5回失敗で15分ロック、初回パスワード変更の強制、require_roles、利用者管理 API、create-admin CLI を実装。パスワードは12文字以上。同一オリジン運用のため CORS の全許可を外した。管理者が自分を無効化・降格する操作は 400 にした。見積より短いのは既存の設計が流用できたため。**
 - `users` テーブル：id, username（一意）, display_name, password_hash, role（`REGISTRAR` / `APPROVER` / `ADMIN`）, is_active, must_change_password, failed_login_count, locked_until, created_at, updated_at。
 - パスワードは argon2-cffi でハッシュ化する。JWT は PyJWT（HS256）で作り、`JWT_SECRET` は環境変数から読む。有効期限は8時間とし、リフレッシュトークンは作らない。
 - Cookie は HttpOnly・SameSite=Strict・Secure にする。Secure は `COOKIE_SECURE` で切り替え、開発時だけ false にする。

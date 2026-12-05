@@ -1,14 +1,11 @@
 """documents API（upload / get / approve / list）と DB 結合のテスト。"""
 
 from pathlib import Path
-from typing import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.core.database import get_db
 from app.main import app
 from app.services.pipeline_service import DocumentPipelineService, get_pipeline_service
 from app.services.validation_service import ValidationService
@@ -40,22 +37,10 @@ def holder() -> PipelineHolder:
 
 
 @pytest.fixture()
-def client(
-    storage: Path, session_factory: sessionmaker[Session], holder: PipelineHolder
-) -> Iterator[TestClient]:
-    """DB とパイプラインを差し替えた TestClient（lifespan は実行しない）。"""
-
-    def override_db() -> Iterator[Session]:
-        db = session_factory()
-        try:
-            yield db
-        finally:
-            db.close()
-
-    app.dependency_overrides[get_db] = override_db
+def client(storage: Path, app_client: TestClient, holder: PipelineHolder) -> TestClient:
+    """パイプラインを差し替えた TestClient。"""
     app.dependency_overrides[get_pipeline_service] = holder.build
-    yield TestClient(app)
-    app.dependency_overrides.clear()
+    return app_client
 
 
 def upload(client: TestClient, name: str = "scan.pdf", data: bytes = PDF_BYTES,

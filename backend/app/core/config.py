@@ -34,5 +34,17 @@ class Settings(BaseSettings):
     # アップロード1件あたりのサイズ上限（バイト）。既定 20MB。
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024
 
+    # --- 認証 ---
+    # JWT の署名鍵。本番では必ず長いランダム値を設定する（空だと起動時にエラー）。
+    # 開発・テストで空のときは、プロセスごとに使い捨ての鍵を自動生成する。
+    JWT_SECRET: str = ""
+    # ログインの有効期限（分）。既定 8 時間。リフレッシュトークンは作らない。
+    JWT_EXPIRE_MINUTES: int = 480
+    # Cookie の Secure 属性。HTTPS でない開発環境だけ false にする。
+    COOKIE_SECURE: bool = True
+    # この回数続けてログインに失敗したら LOGIN_LOCK_MINUTES 分ロックする。
+    LOGIN_MAX_FAILURES: int = 5
+    LOGIN_LOCK_MINUTES: int = 15
+
 
 settings = Settings()

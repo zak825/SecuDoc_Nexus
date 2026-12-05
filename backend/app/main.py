@@ -2,21 +2,25 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Request
+from typing import Awaitable, Callable
+
+from fastapi import FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import init_db
+from app.core.security import CSRF_COOKIE, CSRF_HEADER, csrf_tokens_match, get_jwt_secret
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # 本番で JWT_SECRET が無ければここで起動を止める。
+    get_jwt_secret()
     init_db()
     yield
 
@@ -28,13 +32,31 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# CSRF 検査をしないメソッドと、セッションがまだ無いため対象外にするパス。
+CSRF_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+CSRF_EXEMPT_PATHS = frozenset({f"{settings.API_V1_STR}/auth/login"})
+CSRF_FAILED = "CSRF トークンが不正です。画面を再読み込みしてください。"
+
+
+@app.middleware("http")
+async def csrf_protect(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    """ダブルサブミット方式の CSRF 対策。GET 以外の API は Cookie とヘッダーの一致を求める。
+
+    フロントエンドは同一オリジンの /api だけを呼ぶため、CORS は許可しない。
+    """
+    path = request.url.path
+    if (
+        request.method not in CSRF_SAFE_METHODS
+        and path.startswith(settings.API_V1_STR)
+        and path not in CSRF_EXEMPT_PATHS
+        and not csrf_tokens_match(
+            request.cookies.get(CSRF_COOKIE), request.headers.get(CSRF_HEADER)
+        )
+    ):
+        return JSONResponse(status_code=403, content={"detail": CSRF_FAILED})
+    return await call_next(request)
 
 
 @app.exception_handler(RequestValidationError)
