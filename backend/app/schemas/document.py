@@ -6,7 +6,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class DocumentStatus(str, Enum):
+    """文書の処理状態。AI は APPROVED にせず、確定は必ず人が行う。"""
+
     PENDING = "PENDING"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
     NEEDS_REVIEW = "NEEDS_REVIEW"
     APPROVED = "APPROVED"
     FAILED = "FAILED"
@@ -87,6 +90,12 @@ class DocumentProcessResponse(BaseModel):
     metadata: Optional[DocumentMetadata] = None
     destination_path: Optional[str] = None
     error_message: Optional[str] = None
+    is_manually_corrected: bool = Field(
+        default=False, description="承認時に人がAI抽出値を修正したか"
+    )
+    uploaded_by: Optional[str] = Field(default=None, description="登録担当（認証導入までは null）")
+    approved_by: Optional[str] = Field(default=None, description="承認者（認証導入までは null）")
+    approved_at: Optional[datetime] = Field(default=None, description="承認日時（UTC）")
 
 
 def evaluate_needs_review(
