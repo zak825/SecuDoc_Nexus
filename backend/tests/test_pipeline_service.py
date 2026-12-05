@@ -24,12 +24,9 @@ from tests.fakes import GOOD_RAW, FakeOcr, FakeSlm
 from tests.fakes import PDF_BYTES as FILE_BYTES
 
 @pytest.fixture(autouse=True)
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """保存ルートを一時ディレクトリに差し替える。"""
-    root = tmp_path / "storage"
-    root.mkdir()
-    monkeypatch.setattr(settings, "STORAGE_BASE_DIR", str(root))
-    return root.resolve()
+def _use_storage(storage: Path) -> Path:
+    """全テストで保存ルートを一時ディレクトリに差し替える（storage は conftest.py）。"""
+    return storage
 
 
 def make_pipeline(raw: dict, ocr: Optional[FakeOcr] = None) -> DocumentPipelineService:

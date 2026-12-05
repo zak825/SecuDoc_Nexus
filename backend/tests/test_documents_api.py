@@ -6,7 +6,6 @@ from typing import Iterator
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
@@ -36,36 +35,16 @@ class PipelineHolder:
 
 
 @pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """保存ルートを一時ディレクトリに差し替える。"""
-    root = tmp_path / "storage"
-    root.mkdir()
-    monkeypatch.setattr(settings, "STORAGE_BASE_DIR", str(root))
-    return root.resolve()
-
-
-@pytest.fixture()
-def db_engine(tmp_path: Path) -> Iterator[Engine]:
-    """一時ファイルの SQLite エンジンを作り、テーブルを用意する。"""
-    engine = create_engine(
-        f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
-        connect_args={"check_same_thread": False},
-    )
-    init_db(engine)
-    yield engine
-    engine.dispose()
-
-
-@pytest.fixture()
 def holder() -> PipelineHolder:
     """SLM 応答の差し替え口。"""
     return PipelineHolder()
 
 
 @pytest.fixture()
-def client(storage: Path, db_engine: Engine, holder: PipelineHolder) -> Iterator[TestClient]:
+def client(
+    storage: Path, session_factory: sessionmaker[Session], holder: PipelineHolder
+) -> Iterator[TestClient]:
     """DB とパイプラインを差し替えた TestClient（lifespan は実行しない）。"""
-    session_factory = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
 
     def override_db() -> Iterator[Session]:
         db = session_factory()

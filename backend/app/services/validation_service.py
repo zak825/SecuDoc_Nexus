@@ -24,7 +24,7 @@ ERA_ABBREVIATIONS = {"R": "令和", "H": "平成", "S": "昭和", "T": "大正",
 _ISO_PATTERN = re.compile(r"^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$")
 _COMPACT_PATTERN = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
 _ERA_PATTERN = re.compile(
-    r"^(令和|平成|昭和|大正|明治|[RHSTM])\s*(元|\d{1,2})\s*[年.\-/]\s*(\d{1,2})\s*[月.\-/]\s*(\d{1,2})\s*日?$"
+    r"^(令和|平成|昭和|大正|明治|[RHSTMrhstm])\s*(元|\d{1,2})\s*[年.\-/]\s*(\d{1,2})\s*[月.\-/]\s*(\d{1,2})\s*日?$"
 )
 
 PENALTY_REQUIRED_MISSING = 0.3

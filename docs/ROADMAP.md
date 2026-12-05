@@ -73,7 +73,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `error_message` に例外の文字列を入れない（定型文にし、詳細はログへ出す）。
 - 完了条件：高確信度・低確信度・SLM失敗の3パターンで、ファイルが QUARANTINE にあり、APPROVED が空であることをテストで確認する。
 
-### [ ] P1-02 テスト基盤と既存サービスのテスト（4h）
+### [x] P1-02 テスト基盤と既存サービスのテスト（4h）
+- **完了：2026-12-05（実績 0.7h）。slm・pipeline・API のテストは実装済みだった。conftest.py（保存先・インメモリ SQLite）と validation_service のテストを追加し、小文字の和暦略号（r6.4.1 など）が変換できない不具合を修正。テスト 101 件通過。**
 - `backend/tests/` を作成する。`conftest.py` には、tmp_path を保存先にした設定、インメモリ SQLite、`TestClient`、Ollama と OCR のモックを用意する。
 - テスト対象：
   - `slm_service`：リトライが2回で止まること、4,000文字トリミング、壊れた JSON の切り出し。

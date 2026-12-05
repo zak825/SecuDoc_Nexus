@@ -111,15 +111,6 @@ def test_azure_engine_rejects_invalid_input(data: bytes, content_type: str) -> N
 # --- パイプラインとの結合 ---
 
 
-@pytest.fixture()
-def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """保存ルートを一時ディレクトリに差し替える。"""
-    root = tmp_path / "storage"
-    root.mkdir()
-    monkeypatch.setattr(settings, "STORAGE_BASE_DIR", str(root))
-    return root
-
-
 def test_pipeline_uses_engine_selected_by_setting(
     storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
