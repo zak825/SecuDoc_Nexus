@@ -18,24 +18,28 @@
 
 ## 2. 技術スタックとディレクトリ
 
-- Python 3.11+ / FastAPI / Pydantic v2 / pydantic-settings / httpx（非同期）/ SQLAlchemy 2.x / SQLite（将来 PostgreSQL）
-- UI：Phase 2 で Next.js（TypeScript）または Streamlit。配色は `docs/design/color-palette.md` に厳密に従う。
+- バックエンド：Python 3.11+ / FastAPI / Pydantic v2 / pydantic-settings / httpx（非同期）/ SQLAlchemy 2.x / Alembic
+- DB：開発・テストは SQLite（WAL）、Docker Compose 配布版は PostgreSQL 16
+- フロントエンド：Next.js（App Router・TypeScript strict・standalone）＋ Tailwind CSS。配色は `docs/design/color-palette.md` のトークンのみ使用
+- 配布：Docker Compose（proxy=Caddy / frontend / backend / ollama / db / ocr-local）
 
 ```text
 backend/
-├── .env.example
-├── requirements.txt
-└── app/
-    ├── main.py
-    ├── core/config.py                 # pydantic-settings
-    ├── schemas/document.py
-    ├── api/v1/router.py
-    ├── api/v1/endpoints/documents.py  # 現在モック応答
-    └── services/
-        ├── ocr_service.py             # → OcrEngine アダプタ化予定
-        ├── slm_service.py             # Ollama /api/generate・JSON抽出
-        ├── validation_service.py      # 確信度計算・振り分け
-        └── pipeline_service.py        # OCR→SLM→検証の統括
+├── app/
+│   ├── main.py
+│   ├── cli.py                     # 初期管理者作成など（P1-05）
+│   ├── core/                      # config.py, database.py, security.py
+│   ├── models/                    # SQLAlchemy モデル
+│   ├── schemas/                   # Pydantic スキーマ
+│   ├── api/v1/endpoints/          # auth, users, documents, exports, approved, audit_logs, system
+│   └── services/                  # ocr_service, slm_service, validation_service, pipeline_service, queue_service
+├── alembic/
+├── tests/
+└── eval/                          # 精度評価（P2-01）
+frontend/                          # Next.js（P2-04〜）
+ocr-local/                         # YomiToku ラッパーサービス（P2-09）
+deploy/                            # compose.yml, compose.gpu.yml, Caddyfile, install.sh, build-offline-package.sh
+docs/                              # ROADMAP.md, design/color-palette.md, install/, api/
 ```
 
 ## 3. ドメイン仕様（要点）
@@ -43,7 +47,8 @@ backend/
 - 抽出5項目：`document_type`（申請書/通知書/契約書/請求書/その他）、`issue_date`（YYYY-MM-DD、和暦→西暦）、`document_number`、`sender`、`recipient`
 - `confidence_score`（0.0〜1.0）。閾値デフォルト 0.85 以上→`AWAITING_APPROVAL`、未満または必須項目欠損→`NEEDS_REVIEW`
 - ステータス：`PENDING` / `AWAITING_APPROVAL` / `NEEDS_REVIEW` / `APPROVED` / `FAILED`
-- 保存先：承認前は `storage/NEEDS_REVIEW/` 等の隔離領域（ファイル名 `{document_id[:8]}_{safe_filename}`）、承認後は `storage/APPROVED/<文書種別>/{issue_date}_{sender}_{document_type}_{document_number}{ext}`
+- 保存先：承認前（PENDING・AWAITING_APPROVAL・NEEDS_REVIEW・FAILED）は確信度にかかわらず `storage/QUARANTINE/{document_id[:8]}_{safe_filename}`。`storage/APPROVED/<文書種別>/{issue_date}_{sender}_{document_type}_{document_number}{ext}` に入るのは人が承認した文書だけ
+- 一括承認の対象は AWAITING_APPROVAL のみ。NEEDS_REVIEW は1件ずつ確認して承認する
 - ファイル移動は必ず「コピー（`shutil.copy2`）→ 存在とサイズ検証 → 元ファイル削除」
 - SLM 出力が JSON 不正・必須項目欠損なら 1 回だけ自動リトライ（最大2回試行）、それでもダメなら例外を投げず `NEEDS_REVIEW` へ
 - OCR テキストはプロンプト投入前に先頭 4,000 文字へトリミング（`MAX_OCR_CHARS = 4000`）
@@ -61,24 +66,36 @@ backend/
 - アップロードは拡張子と MIME とマジックバイトを検証し、サイズ上限を設ける。
 - ブロッキング処理は `asyncio.to_thread`、HTTP は `httpx.AsyncClient`。
 - 例外はサービス層で握りつぶさず、ログに残してステータス（`FAILED`／`NEEDS_REVIEW`）に反映する。ログに文書本文や個人情報を丸ごと出さない。
+- API のエラー応答や `error_message` に例外の文字列・内部パスを入れない（利用者には定型文、詳細はログ）。
+- フロントエンドはブラウザから同一オリジンの `/api` だけを呼ぶ。`any` 禁止、API 型は OpenAPI から生成する。
 - 既存の良い設計（JSON の防御的切り出しパース、`sanitize_path_segment`、安全なフォールバック）は壊さない。
 
 ## 5. 作業の進め方
 
 - 変更前に関係ファイルを読み、方針を短く示してから実装する。大きな変更（3ファイル以上・DB スキーマ変更）は先に計画を見せて確認を取る。
 - 1タスクごとに pytest のテストを書いて実行し、通ることを確認してから完了とする（テストは `backend/tests/`）。
+- ブランチはフェーズ単位で分ける。新しいフェーズの最初のタスクに着手するときは、最新の `main` から `Phase{フェーズ番号}`（例：`Phase1`、`Phase2`）という名前のブランチを作り、そのフェーズの作業はすべてそのブランチで行う。
+  - 作成前に `git status` で未コミットの変更がないこと、`git branch` で同名ブランチがまだないことを確認する。同名ブランチがあれば新しく作らずにそこへ切り替える。
+  - 前のフェーズのブランチが `main` にマージされていない場合は、ブランチを作らずにユーザーへ報告し、マージするかどうかの判断を仰ぐ。
+  - 作業中は `main` に直接コミットしない。`main` へのマージはユーザーの指示があるときだけ行う。
 - コミットは 1タスク＝1コミット、日本語の Conventional Commits 風（例：`feat(slm): JSON抽出失敗時の自動リトライを追加`）。push はユーザーの指示があるときだけ。
 - `.env`、`storage/` 配下の実データ、モデル重みは絶対にコミットしない。
 - Azure リソースの作成・削除・GPU VM の起動など課金が発生する操作は、コマンドを提示するだけにして実行しない。
 
-## 6. 現在のタスク（上から順に）
+## 6. 実装計画とタスクの進め方
 
-1. [x] `slm_service.py`：JSON 抽出失敗時の自動1回リトライ（パース結果が空、または `document_type` と `issue_date` が両方 `None` のとき） — 完了（2026-12-05、再試行時は補足指示＋温度0.2、`backend/tests/test_slm_service.py`）
-2. [x] `slm_service.py`：`MAX_OCR_CHARS = 4000` でトリミング — 実装済みを確認、テスト追加（2026-12-05）
-3. [x] `pipeline_service.py`：ファイル実体の保存、標準リネーム規則、`approve_and_move_document`（コピー→検証→削除） — 完了（2026-12-05、承認前は AWAITING_APPROVAL/NEEDS_REVIEW に隔離、`backend/tests/test_pipeline_service.py`）
-4. [x] SQLAlchemy の `DocumentRecord`（`sqlite:///./storage/secudoc.db`、ステータス5種・メタデータ・`is_manually_corrected`・`uploaded_by`・`approved_by`）と、`documents.py` の `POST /upload`・`GET /{document_id}`・`POST /{document_id}/approve`・`GET /` を実ロジックへ結合 — 完了（2026-12-05、uploaded_by/approved_by は認証導入まで NULL、`backend/tests/test_documents_api.py`）
-5. [x] `ocr_service.py`：`OcrEngine.extract_text(file_bytes, content_type) -> str` を定義し、既存処理を `AzureDocumentIntelligenceEngine` として切り出し。`OCR_ENGINE` 環境変数で切替（`LocalOcrEngine` は Phase 2） — 完了（2026-12-05、`create_ocr_engine` で選択、`backend/tests/test_ocr_service.py`）
+詳細な計画は `docs/ROADMAP.md` にある。タスクはIDで指示される（例：「P1-05 をやって」）。
 
-以降（Phase 1 残り）：認証・権限、非同期キュー、簡易UI。Phase 2：2画面対比UI、出力機能、Docker Compose 配布・オフラインパッケージ、ローカルOCR、GPU自動検出。
+- 着手時：`docs/ROADMAP.md` の該当タスクと「共通で守ること」「API 一覧」「ステータス遷移」を読んでから計画を示す。
+- 完了時：ROADMAP の `[ ]` を `[x]` にし、完了日と実績時間を書く。見積から大きくずれたら一言理由を添える。
+- ROADMAP の仕様と既存コードが食い違う場合は、勝手にどちらかに合わせず、差分を報告して判断を仰ぐ。
+- 【手作業】と書かれたタスクは、手順とコマンドを示すだけにして実行しない。
 
-タスクを終えたら、このセクションのチェック状況を更新すること。
+| フェーズ | 期間 | 内容 | タスク |  実施チェック  |
+|---|---|---|---|---|
+| Phase 1 | 〜12/20 | バックエンド完成（承認前隔離の修正、テスト、OCR アダプタ、Alembic、認証、職務分離・監査ログ、アップロード検証、非同期キュー） | P1-00〜P1-09 | [x] |
+| Phase 2 | 12/21〜1/10 | 精度評価、Next.js UI（一覧・2画面対比・管理画面）、出力機能、ローカル OCR、Docker Compose、GPU 自動検出、オフラインパッケージ | P2-01〜P2-13 | [x] |
+| Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 | [x] |
+| Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 | [x] |
+
+**次に着手するタスク：P1-00 → P1-01（承認前の文書が APPROVED に入ってしまう不具合の修正。最優先）**
