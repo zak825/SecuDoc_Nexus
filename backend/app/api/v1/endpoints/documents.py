@@ -1,25 +1,31 @@
 import asyncio
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_user, require_roles
 from app.core.config import settings
 from app.core.database import get_db
+from app.models.audit_log import AuditAction
 from app.models.document import DocumentRecord
+from app.models.user import User, UserRole
 from app.schemas.document import (
     DocumentMetadata,
     DocumentProcessResponse,
     DocumentStatus,
 )
+from app.services.audit_service import record_audit
 from app.services.pipeline_service import (
     ApprovalValidationError,
     DocumentPipelineService,
     FileMoveError,
     get_pipeline_service,
+    validate_approval_metadata,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +55,11 @@ APPROVABLE_STATUSES = {
     DocumentStatus.AWAITING_APPROVAL.value,
     DocumentStatus.NEEDS_REVIEW.value,
 }
+SEGREGATION_OF_DUTIES = "自分で登録した文書は承認できません。別の承認者に依頼してください。"
+NOT_APPROVABLE = "この文書は承認できない状態です。"
+
+require_registrar = require_roles(UserRole.REGISTRAR)
+require_approver = require_roles(UserRole.APPROVER)
 
 
 def _validate_upload_headers(upload: UploadFile) -> str:
@@ -113,6 +124,74 @@ def _save_record(db: Session, record: DocumentRecord) -> None:
     db.refresh(record)
 
 
+def _claim_for_approval(
+    db: Session, document_id: str, expected_status: str, approver_id: str
+) -> bool:
+    """ステータスが expected_status のままなら APPROVED に切り替える（条件付き UPDATE）。
+
+    同時に承認された場合、切り替えられるのは1人だけ。切り替えられたら True。
+    """
+    result = db.execute(
+        update(DocumentRecord)
+        .where(
+            DocumentRecord.document_id == document_id,
+            DocumentRecord.status == expected_status,
+        )
+        .values(
+            status=DocumentStatus.APPROVED.value,
+            approved_by=approver_id,
+            approved_at=datetime.now(timezone.utc),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return result.rowcount == 1
+
+
+def _release_claim(db: Session, document_id: str, previous_status: str) -> None:
+    """ファイル移動に失敗したとき、承認の確保を取り消して元のステータスに戻す。"""
+    db.execute(
+        update(DocumentRecord)
+        .where(
+            DocumentRecord.document_id == document_id,
+            DocumentRecord.status == DocumentStatus.APPROVED.value,
+        )
+        .values(status=previous_status, approved_by=None, approved_at=None)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+
+
+def _finalize_approval(
+    db: Session,
+    record: DocumentRecord,
+    metadata: DocumentMetadata,
+    destination_path: str,
+    approver: User,
+) -> None:
+    """承認内容をレコードに反映し、監査ログ（修正の有無と内容・移動先）と一緒に確定する。"""
+    db.refresh(record)
+    approved_at = record.approved_at
+    corrections = record.corrections_from_ai(metadata)
+    record.mark_approved(metadata, destination_path, approved_by=approver.id)
+    if approved_at is not None:
+        record.approved_at = approved_at
+    record_audit(
+        db,
+        AuditAction.APPROVED,
+        actor_id=approver.id,
+        document_id=record.document_id,
+        detail={
+            "uploaded_by": record.uploaded_by,
+            "is_manually_corrected": record.is_manually_corrected,
+            "corrections": corrections,
+            "destination_path": destination_path,
+        },
+    )
+    db.commit()
+    db.refresh(record)
+
+
 @router.get("", response_model=list[DocumentProcessResponse])
 def list_documents(
     status: Optional[DocumentStatus] = Query(
@@ -120,6 +199,7 @@ def list_documents(
     ),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[DocumentProcessResponse]:
     """文書一覧を新しい順に返す。status で絞り込める。"""
@@ -134,10 +214,11 @@ def list_documents(
 @router.post("/upload", response_model=DocumentProcessResponse)
 async def upload_document(
     file: UploadFile,
+    registrar: User = Depends(require_registrar),
     pipeline: DocumentPipelineService = Depends(get_pipeline_service),
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
-    """PDFまたは画像を受け取り、OCR → SLM → 検証 → 隔離保存 を実行して結果を記録する。
+    """PDFまたは画像を受け取り、OCR → SLM → 検証 → 隔離保存 を実行して結果を記録する（登録担当のみ）。
 
     結果は AWAITING_APPROVAL / NEEDS_REVIEW / FAILED のいずれかで、APPROVED にはならない。
     """
@@ -150,8 +231,20 @@ async def upload_document(
     filename = Path(file.filename or "").name
     response = await pipeline.process_document(content, filename, expected_type)
 
-    # 認証導入までは登録担当を記録できないため None。
-    record = DocumentRecord.from_response(response, uploaded_by=None)
+    record = DocumentRecord.from_response(response, uploaded_by=registrar.id)
+    record_audit(
+        db,
+        AuditAction.UPLOAD,
+        actor_id=registrar.id,
+        document_id=record.document_id,
+        detail={"filename": record.filename, "size": len(content)},
+    )
+    record_audit(
+        db,
+        AuditAction.EXTRACTED,
+        document_id=record.document_id,
+        detail={"status": record.status, "ai_extracted": record.ai_extracted},
+    )
     await asyncio.to_thread(_save_record, db, record)
     return record.to_response()
 
@@ -159,6 +252,7 @@ async def upload_document(
 @router.get("/{document_id}", response_model=DocumentProcessResponse)
 def get_document(
     document_id: str,
+    _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
     """文書IDに対応する処理状態とメタデータを返す。"""
@@ -169,21 +263,34 @@ def get_document(
 async def approve_document(
     document_id: str,
     metadata: DocumentMetadata,
+    approver: User = Depends(require_approver),
     pipeline: DocumentPipelineService = Depends(get_pipeline_service),
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
-    """人が確認・修正したメタデータで確定し、ファイルを APPROVED 配下へ安全に移動する。
+    """人が確認・修正したメタデータで確定し、ファイルを APPROVED 配下へ安全に移動する（承認者のみ）。
 
-    AWAITING_APPROVAL と NEEDS_REVIEW の文書だけを受け付け、それ以外は 409 を返す。
+    - AWAITING_APPROVAL と NEEDS_REVIEW の文書だけを受け付け、それ以外は 409。
+    - 自分で登録した文書は承認できない（職務分離、403）。
+    - ステータスは条件付き UPDATE で切り替え、同時に承認されても確定するのは1件だけ。
     """
     record = await asyncio.to_thread(_get_record_or_404, db, document_id)
     if record.status not in APPROVABLE_STATUSES:
-        raise HTTPException(
-            status_code=409,
-            detail=f"この文書は承認できない状態です: {record.status}",
-        )
+        raise HTTPException(status_code=409, detail=NOT_APPROVABLE)
+    if record.uploaded_by is not None and record.uploaded_by == approver.id:
+        raise HTTPException(status_code=403, detail=SEGREGATION_OF_DUTIES)
 
     approved_metadata = metadata.model_copy(update={"needs_review": False})
+    try:
+        validate_approval_metadata(approved_metadata)
+    except ApprovalValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    previous_status = record.status
+    claimed = await asyncio.to_thread(
+        _claim_for_approval, db, document_id, previous_status, approver.id
+    )
+    if not claimed:
+        raise HTTPException(status_code=409, detail=NOT_APPROVABLE)
 
     try:
         new_path = await pipeline.approve_and_move_document(
@@ -192,30 +299,29 @@ async def approve_document(
             current_path=record.destination_path,
             metadata=approved_metadata,
         )
-    except ApprovalValidationError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         logger.warning("承認対象のファイルがありません: id=%s", document_id)
+        await asyncio.to_thread(_release_claim, db, document_id, previous_status)
         raise HTTPException(
             status_code=409,
             detail="承認対象のファイルが見つかりません。",
         ) from exc
     except (FileMoveError, OSError) as exc:
         logger.exception("承認時のファイル移動に失敗しました: id=%s", document_id)
+        await asyncio.to_thread(_release_claim, db, document_id, previous_status)
         raise HTTPException(
             status_code=500,
             detail="ファイル移動に失敗しました。",
         ) from exc
 
-    # 認証導入までは承認者を記録できないため None。
-    record.mark_approved(approved_metadata, new_path, approved_by=None)
     try:
-        await asyncio.to_thread(_save_record, db, record)
+        await asyncio.to_thread(
+            _finalize_approval, db, record, approved_metadata, new_path, approver
+        )
     except Exception:
         logger.exception(
-            "ファイル移動後のDB更新に失敗しました。手動で整合を取ってください: id=%s path=%s",
+            "ファイル移動後のDB更新に失敗しました。手動で整合を取ってください: id=%s",
             document_id,
-            new_path,
         )
         raise
     return record.to_response()

@@ -45,6 +45,12 @@ class ApprovalValidationError(ValueError):
     """承認に必要なメタデータ（文書種別・発行日）が欠けている。"""
 
 
+def validate_approval_metadata(metadata: DocumentMetadata) -> None:
+    """承認に必須の項目（文書種別・発行日）がそろっているか確認する。欠けていれば ApprovalValidationError。"""
+    if not metadata.document_type or not metadata.issue_date:
+        raise ApprovalValidationError("承認には document_type と issue_date が必要です。")
+
+
 def sanitize_path_segment(value: Optional[str], fallback: str) -> str:
     """フォルダ名・ファイル名に使えない文字を取り除き、空なら fallback を返す。"""
     if not value:
@@ -262,8 +268,7 @@ class DocumentPipelineService:
         検証に失敗した場合は元ファイルを残したまま例外を送出する。
         文書種別・発行日が欠けていれば ApprovalValidationError を送出する。
         """
-        if not metadata.document_type or not metadata.issue_date:
-            raise ApprovalValidationError("承認には document_type と issue_date が必要です。")
+        validate_approval_metadata(metadata)
         if not current_path:
             raise FileNotFoundError("移動元ファイルのパスが記録されていません。")
 

@@ -106,7 +106,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - 権限チェック用の依存関数 `require_roles(...)` を作る。
 - 完了条件：ログイン成功と失敗、ロック、CSRF 欠落時の 403、権限外の 403、初回パスワード変更の強制をテストで確認する。
 
-### [ ] P1-06 職務分離と監査ログ（5h）
+### [x] P1-06 職務分離と監査ログ（5h）
+- **完了：2026-12-05（実績 2h）。0003 で audit_logs・ai_extracted・登録者/承認者の外部キーを追加。職務分離（403）、条件付き UPDATE による承認の確保とファイル移動失敗時の取り消し、ai_extracted との比較による修正判定（差分を監査ログへ）、LOGIN/LOGIN_FAILED/UPLOAD/EXTRACTED/APPROVED/USER_CREATED/USER_UPDATED の記録、GET /audit-logs（利用者での絞り込みも追加）を実装。監査ログは ORM でも更新・削除を拒否する。文書 API に権限（一覧・詳細はログイン済み、アップロードは登録担当、承認は承認者）を適用。**
 - `documents` に uploaded_by, approved_by（users.id）, approved_at, ai_extracted（AI抽出時点のメタデータの JSON スナップショット）を追加する。
 - `audit_logs` テーブル：id, actor_id, action（`LOGIN` / `LOGIN_FAILED` / `UPLOAD` / `EXTRACTED` / `METADATA_UPDATED` / `APPROVED` / `RETRY` / `FILE_VIEWED` / `EXPORTED` / `USER_CREATED` / `USER_UPDATED`）, document_id, detail（変更前後の差分 JSON）, created_at。追記専用とし、更新・削除の API は作らない。
 - 承認：

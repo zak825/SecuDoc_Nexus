@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import Boolean, DateTime, Float, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -9,6 +9,16 @@ from app.schemas.document import (
     DocumentMetadata,
     DocumentProcessResponse,
     DocumentStatus,
+)
+
+
+# 抽出5項目。AI 抽出値と承認値の比較（人手修正の判定）に使う。
+EXTRACTED_FIELDS = (
+    "document_type",
+    "issue_date",
+    "document_number",
+    "sender",
+    "recipient",
 )
 
 
@@ -37,13 +47,23 @@ class DocumentRecord(Base):
     is_manually_corrected: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
-    # 認証導入までは NULL。登録担当と承認者は同一人物にできない（認証タスクで検証）。
-    uploaded_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # 登録担当と承認者（users.id）。同一人物は承認できない（職務分離）。認証導入前の文書は NULL。
+    uploaded_by: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("users.id", name="fk_documents_uploaded_by_users"),
+        nullable=True,
+    )
+    approved_by: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("users.id", name="fk_documents_approved_by_users"),
+        nullable=True,
+    )
     approved_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # AI 抽出時点のメタデータ（5項目と確信度）のスナップショット。承認時の修正判定に使う。
+    ai_extracted: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
@@ -72,6 +92,7 @@ class DocumentRecord(Base):
         )
         if response.metadata is not None:
             record.apply_metadata(response.metadata)
+            record.ai_extracted = snapshot_metadata(response.metadata)
         return record
 
     def apply_metadata(self, metadata: DocumentMetadata) -> None:
@@ -84,18 +105,24 @@ class DocumentRecord(Base):
         self.confidence_score = metadata.confidence_score
         self.needs_review = metadata.needs_review
 
+    def ai_values(self) -> dict[str, Optional[str]]:
+        """AI 抽出時点の5項目を返す。スナップショットが無い古い文書は現在の値を使う。"""
+        if self.ai_extracted is not None:
+            return {field: self.ai_extracted.get(field) for field in EXTRACTED_FIELDS}
+        return {field: getattr(self, field) for field in EXTRACTED_FIELDS}
+
+    def corrections_from_ai(self, metadata: DocumentMetadata) -> dict[str, dict[str, Optional[str]]]:
+        """AI 抽出値と metadata の差分を {項目: {"before": AI値, "after": 承認値}} で返す。"""
+        ai_values = self.ai_values()
+        return {
+            field: {"before": ai_values[field], "after": getattr(metadata, field)}
+            for field in EXTRACTED_FIELDS
+            if ai_values[field] != getattr(metadata, field)
+        }
+
     def differs_from(self, metadata: DocumentMetadata) -> bool:
-        """抽出5項目のいずれかが metadata と異なれば True（人手修正の判定に使う）。"""
-        return any(
-            getattr(self, field) != getattr(metadata, field)
-            for field in (
-                "document_type",
-                "issue_date",
-                "document_number",
-                "sender",
-                "recipient",
-            )
-        )
+        """AI 抽出値と metadata の5項目のいずれかが異なれば True（人手修正の判定に使う）。"""
+        return bool(self.corrections_from_ai(metadata))
 
     def mark_approved(
         self,
@@ -145,3 +172,10 @@ class DocumentRecord(Base):
             approved_by=self.approved_by,
             approved_at=self.approved_at,
         )
+
+
+def snapshot_metadata(metadata: DocumentMetadata) -> dict[str, Any]:
+    """AI 抽出結果を JSON に保存できる辞書にする。"""
+    snapshot: dict[str, Any] = {field: getattr(metadata, field) for field in EXTRACTED_FIELDS}
+    snapshot["confidence_score"] = metadata.confidence_score
+    return snapshot

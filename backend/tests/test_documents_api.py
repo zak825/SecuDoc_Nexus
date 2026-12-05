@@ -8,8 +8,13 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.main import app
 from app.services.pipeline_service import DocumentPipelineService, get_pipeline_service
+from app.models.user import UserRole
 from app.services.validation_service import ValidationService
+from tests.conftest import UserFactory, login
 from tests.fakes import GOOD_RAW, PDF_BYTES, FakeOcr, FakeSlm
+
+REGISTRAR = "registrar"
+APPROVER = "approver"
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
@@ -37,15 +42,21 @@ def holder() -> PipelineHolder:
 
 
 @pytest.fixture()
-def client(storage: Path, app_client: TestClient, holder: PipelineHolder) -> TestClient:
-    """パイプラインを差し替えた TestClient。"""
+def client(
+    storage: Path, app_client: TestClient, holder: PipelineHolder, make_user: UserFactory
+) -> TestClient:
+    """パイプラインを差し替え、登録担当と承認者を用意した TestClient（登録担当でログイン済み）。"""
+    make_user(REGISTRAR, UserRole.REGISTRAR)
+    make_user(APPROVER, UserRole.APPROVER)
     app.dependency_overrides[get_pipeline_service] = holder.build
+    login(app_client, REGISTRAR)
     return app_client
 
 
 def upload(client: TestClient, name: str = "scan.pdf", data: bytes = PDF_BYTES,
            content_type: str = "application/pdf") -> dict:
-    """アップロードしてレスポンス JSON を返す（ステータスは呼び出し側で確認）。"""
+    """登録担当としてアップロードし、レスポンス JSON を返す（ステータスは呼び出し側で確認）。"""
+    login(client, REGISTRAR)
     response = client.post("/api/v1/documents/upload", files={"file": (name, data, content_type)})
     return {"status_code": response.status_code, "json": response.json()}
 
@@ -60,7 +71,7 @@ def test_upload_high_confidence_is_awaiting_approval(client: TestClient, storage
     body = result["json"]
     assert body["status"] == "AWAITING_APPROVAL"
     assert body["metadata"]["document_type"] == "通知書"
-    assert body["uploaded_by"] is None
+    assert body["uploaded_by"] is not None
     assert body["is_manually_corrected"] is False
     assert Path(body["destination_path"]).parent == storage / "QUARANTINE"
     assert not (storage / "APPROVED").exists()
@@ -128,7 +139,8 @@ def test_list_filters_by_status(client: TestClient, holder: PipelineHolder) -> N
 
 
 def approve(client: TestClient, document_id: str, **overrides: object) -> dict:
-    """承認 API を呼び、ステータスコードと JSON を返す。"""
+    """承認者として承認 API を呼び、ステータスコードと JSON を返す。"""
+    login(client, APPROVER)
     payload = {**GOOD_RAW, "confidence_score": 0.9, "needs_review": False, **overrides}
     response = client.post(f"/api/v1/documents/{document_id}/approve", json=payload)
     return {"status_code": response.status_code, "json": response.json()}

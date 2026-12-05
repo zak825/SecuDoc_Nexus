@@ -97,3 +97,20 @@ def test_models_match_migrations(tmp_path: Path) -> None:
         context = MigrationContext.configure(connection, opts={"compare_type": True})
         assert compare_metadata(context, Base.metadata) == []
     engine.dispose()
+
+
+def test_migrations_downgrade_to_base_and_upgrade_again(tmp_path: Path) -> None:
+    from alembic import command
+
+    from app.core.database import _alembic_config
+
+    engine = create_engine(f"sqlite:///{(tmp_path / 'roundtrip.db').as_posix()}")
+    init_db(engine)
+    with engine.connect() as connection:
+        command.downgrade(_alembic_config(connection), "base")
+        connection.commit()
+    assert set(inspect(engine).get_table_names()) <= {"alembic_version"}
+
+    init_db(engine)
+    assert {"documents", "users", "audit_logs"} <= set(inspect(engine).get_table_names())
+    engine.dispose()

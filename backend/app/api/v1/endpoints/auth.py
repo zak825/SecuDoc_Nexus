@@ -13,9 +13,11 @@ from app.core.security import (
     generate_csrf_token,
     verify_password,
 )
+from app.models.audit_log import AuditAction
 from app.models.user import User
 from app.schemas.user import ChangePasswordRequest, LoginRequest, UserResponse
 from app.services import user_service
+from app.services.audit_service import record_audit
 
 router = APIRouter()
 
@@ -67,7 +69,17 @@ def login(body: LoginRequest, response: Response, db: Session = Depends(get_db))
     """
     result = user_service.authenticate(db, body.username, body.password)
     if result.user is None:
+        known = result.known_user
+        record_audit(
+            db,
+            AuditAction.LOGIN_FAILED,
+            actor_id=known.id if known is not None else None,
+            detail={"username": body.username[:64], "locked": result.locked},
+        )
+        db.commit()
         raise HTTPException(status_code=401, detail=LOGIN_FAILED)
+    record_audit(db, AuditAction.LOGIN, actor_id=result.user.id)
+    db.commit()
     set_auth_cookies(response, result.user.id)
     return result.user
 
@@ -93,6 +105,13 @@ def change_password(
     if body.current_password == body.new_password:
         raise HTTPException(status_code=400, detail=SAME_PASSWORD)
     user_service.change_password(db, user, body.new_password)
+    record_audit(
+        db,
+        AuditAction.USER_UPDATED,
+        actor_id=user.id,
+        detail={"user_id": user.id, "password_changed": True},
+    )
+    db.commit()
     # 変更後は CSRF トークンも新しくする。
     set_auth_cookies(response, user.id)
     response.status_code = 204
