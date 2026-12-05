@@ -37,6 +37,12 @@ class DocumentRecord(Base):
     is_manually_corrected: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    # 認証導入までは NULL。登録担当と承認者は同一人物にできない（認証タスクで検証）。
+    uploaded_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -47,7 +53,12 @@ class DocumentRecord(Base):
     )
 
     @classmethod
-    def from_response(cls, response: DocumentProcessResponse) -> "DocumentRecord":
+    def from_response(
+        cls,
+        response: DocumentProcessResponse,
+        uploaded_by: Optional[str] = None,
+    ) -> "DocumentRecord":
+        """パイプラインの処理結果から新規レコードを作る。"""
         record = cls(
             document_id=response.document_id,
             filename=response.filename,
@@ -56,12 +67,15 @@ class DocumentRecord(Base):
             error_message=response.error_message,
             confidence_score=0.0,
             needs_review=True,
+            is_manually_corrected=False,
+            uploaded_by=uploaded_by,
         )
         if response.metadata is not None:
             record.apply_metadata(response.metadata)
         return record
 
     def apply_metadata(self, metadata: DocumentMetadata) -> None:
+        """メタデータの各項目をレコードへ反映する。"""
         self.document_type = metadata.document_type
         self.issue_date = metadata.issue_date
         self.document_number = metadata.document_number
@@ -70,7 +84,41 @@ class DocumentRecord(Base):
         self.confidence_score = metadata.confidence_score
         self.needs_review = metadata.needs_review
 
+    def differs_from(self, metadata: DocumentMetadata) -> bool:
+        """抽出5項目のいずれかが metadata と異なれば True（人手修正の判定に使う）。"""
+        return any(
+            getattr(self, field) != getattr(metadata, field)
+            for field in (
+                "document_type",
+                "issue_date",
+                "document_number",
+                "sender",
+                "recipient",
+            )
+        )
+
+    def mark_approved(
+        self,
+        metadata: DocumentMetadata,
+        destination_path: str,
+        approved_by: Optional[str] = None,
+    ) -> None:
+        """承認内容を反映する。AI の確信度は記録として残し、上書きしない。"""
+        self.is_manually_corrected = self.differs_from(metadata)
+        self.document_type = metadata.document_type
+        self.issue_date = metadata.issue_date
+        self.document_number = metadata.document_number
+        self.sender = metadata.sender
+        self.recipient = metadata.recipient
+        self.needs_review = False
+        self.status = DocumentStatus.APPROVED.value
+        self.destination_path = destination_path
+        self.approved_by = approved_by
+        self.approved_at = _utcnow()
+        self.error_message = None
+
     def to_metadata(self) -> Optional[DocumentMetadata]:
+        """レコードを DocumentMetadata に戻す。OCR 失敗で値が無ければ None。"""
         if self.status == DocumentStatus.FAILED.value and self.document_type is None:
             return None
         return DocumentMetadata(
@@ -84,6 +132,7 @@ class DocumentRecord(Base):
         )
 
     def to_response(self) -> DocumentProcessResponse:
+        """API レスポンスへ変換する。"""
         return DocumentProcessResponse(
             document_id=self.document_id,
             filename=self.filename,
@@ -91,4 +140,8 @@ class DocumentRecord(Base):
             metadata=self.to_metadata(),
             destination_path=self.destination_path,
             error_message=self.error_message,
+            is_manually_corrected=self.is_manually_corrected,
+            uploaded_by=self.uploaded_by,
+            approved_by=self.approved_by,
+            approved_at=self.approved_at,
         )

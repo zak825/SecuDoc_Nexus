@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from pathlib import Path
 from typing import Optional
@@ -6,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.document import DocumentRecord
 from app.schemas.document import (
@@ -24,24 +26,40 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tiff"}
-ALLOWED_CONTENT_TYPES = {
-    "application/pdf",
-    "image/png",
-    "image/jpeg",
-    "image/tiff",
+# 拡張子ごとの正規 MIME タイプと、ファイル先頭のマジックバイト。
+EXTENSION_CONTENT_TYPES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
 }
-# ブラウザや一部クライアントは種別を判定できないとこれを送るため、拡張子検証に委ねる。
+MAGIC_BYTES: dict[str, tuple[bytes, ...]] = {
+    "application/pdf": (b"%PDF-",),
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/tiff": (b"II*\x00", b"MM\x00*"),
+}
+ALLOWED_EXTENSIONS = set(EXTENSION_CONTENT_TYPES)
+# ブラウザや一部クライアントは種別を判定できないとこれを送るため、拡張子とマジックバイトで判定する。
 GENERIC_CONTENT_TYPES = {"", "application/octet-stream"}
+# 承認操作を受け付けるステータス。
+APPROVABLE_STATUSES = {
+    DocumentStatus.AWAITING_APPROVAL.value,
+    DocumentStatus.NEEDS_REVIEW.value,
+}
 
 
-def _validate_upload(upload: UploadFile) -> None:
+def _validate_upload_headers(upload: UploadFile) -> str:
+    """ファイル名・拡張子・申告された MIME タイプを検証し、期待する MIME タイプを返す。"""
     filename = upload.filename or ""
-    if not filename:
+    if not Path(filename).name:
         raise HTTPException(status_code=400, detail="ファイル名がありません。")
 
     extension = Path(filename).suffix.lower()
-    if extension not in ALLOWED_EXTENSIONS:
+    expected_type = EXTENSION_CONTENT_TYPES.get(extension)
+    if expected_type is None:
         raise HTTPException(
             status_code=400,
             detail=(
@@ -51,22 +69,52 @@ def _validate_upload(upload: UploadFile) -> None:
         )
 
     content_type = (upload.content_type or "").split(";", 1)[0].strip().lower()
-    if content_type not in GENERIC_CONTENT_TYPES and content_type not in ALLOWED_CONTENT_TYPES:
+    if content_type not in GENERIC_CONTENT_TYPES and content_type != expected_type:
         raise HTTPException(
             status_code=400,
-            detail=f"対応していないMIMEタイプです: {content_type}",
+            detail=f"拡張子と MIME タイプが一致しません: {extension} / {content_type}",
+        )
+    return expected_type
+
+
+def _validate_magic_bytes(content: bytes, expected_type: str) -> None:
+    """ファイル先頭のマジックバイトが拡張子の種別と一致するか検証する。"""
+    signatures = MAGIC_BYTES[expected_type]
+    if not any(content.startswith(signature) for signature in signatures):
+        raise HTTPException(
+            status_code=400,
+            detail="ファイルの中身が拡張子の種別と一致しません。",
         )
 
 
+async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+    """上限+1 バイトまで読み込み、上限を超えていれば 413 を返す。"""
+    content = await upload.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"ファイルサイズが上限（{limit} バイト）を超えています。",
+        )
+    return content
+
+
 def _get_record_or_404(db: Session, document_id: str) -> DocumentRecord:
+    """文書IDでレコードを取得し、無ければ 404 を送出する。"""
     record = db.get(DocumentRecord, document_id)
     if record is None:
         raise HTTPException(status_code=404, detail="指定された文書が見つかりません。")
     return record
 
 
+def _save_record(db: Session, record: DocumentRecord) -> None:
+    """レコードを確定して最新状態を読み直す（同期処理。to_thread から呼ぶ）。"""
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+
 @router.get("", response_model=list[DocumentProcessResponse])
-async def list_documents(
+def list_documents(
     status: Optional[DocumentStatus] = Query(
         default=None, description="処理状態で絞り込む（例: NEEDS_REVIEW）"
     ),
@@ -89,25 +137,27 @@ async def upload_document(
     pipeline: DocumentPipelineService = Depends(get_pipeline_service),
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
-    """PDFまたは画像を受け取り、OCR → SLM → 検証 → 保存 を実行して結果を記録する。"""
-    _validate_upload(file)
+    """PDFまたは画像を受け取り、OCR → SLM → 検証 → 隔離保存 を実行して結果を記録する。
 
-    content = await file.read()
+    結果は AWAITING_APPROVAL / NEEDS_REVIEW / FAILED のいずれかで、APPROVED にはならない。
+    """
+    expected_type = _validate_upload_headers(file)
+    content = await _read_limited(file, settings.MAX_UPLOAD_BYTES)
     if not content:
         raise HTTPException(status_code=400, detail="空のファイルは受け付けません。")
+    _validate_magic_bytes(content, expected_type)
 
     filename = Path(file.filename or "").name
     response = await pipeline.process_document(content, filename)
 
-    record = DocumentRecord.from_response(response)
-    db.add(record)
-    db.commit()
-    db.refresh(record)
+    # 認証導入までは登録担当を記録できないため None。
+    record = DocumentRecord.from_response(response, uploaded_by=None)
+    await asyncio.to_thread(_save_record, db, record)
     return record.to_response()
 
 
 @router.get("/{document_id}", response_model=DocumentProcessResponse)
-async def get_document(
+def get_document(
     document_id: str,
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
@@ -122,12 +172,18 @@ async def approve_document(
     pipeline: DocumentPipelineService = Depends(get_pipeline_service),
     db: Session = Depends(get_db),
 ) -> DocumentProcessResponse:
-    """人手で修正したメタデータで確定し、ファイルを APPROVED 配下へ安全に移動する。"""
-    record = _get_record_or_404(db, document_id)
+    """人が確認・修正したメタデータで確定し、ファイルを APPROVED 配下へ安全に移動する。
 
-    approved_metadata = metadata.model_copy(
-        update={"needs_review": False, "confidence_score": 1.0}
-    )
+    AWAITING_APPROVAL と NEEDS_REVIEW の文書だけを受け付け、それ以外は 409 を返す。
+    """
+    record = await asyncio.to_thread(_get_record_or_404, db, document_id)
+    if record.status not in APPROVABLE_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"この文書は承認できない状態です: {record.status}",
+        )
+
+    approved_metadata = metadata.model_copy(update={"needs_review": False})
 
     try:
         new_path = await pipeline.approve_and_move_document(
@@ -139,23 +195,27 @@ async def approve_document(
     except ApprovalValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except FileNotFoundError as exc:
-        logger.warning("承認対象のファイルがありません: id=%s %s", document_id, exc)
+        logger.warning("承認対象のファイルがありません: id=%s", document_id)
         raise HTTPException(
             status_code=409,
-            detail=f"承認対象のファイルが見つかりません: {exc}",
+            detail="承認対象のファイルが見つかりません。",
         ) from exc
     except (FileMoveError, OSError) as exc:
         logger.exception("承認時のファイル移動に失敗しました: id=%s", document_id)
         raise HTTPException(
             status_code=500,
-            detail=f"ファイル移動に失敗しました: {exc}",
+            detail="ファイル移動に失敗しました。",
         ) from exc
 
-    record.apply_metadata(approved_metadata)
-    record.status = DocumentStatus.APPROVED.value
-    record.destination_path = new_path
-    record.is_manually_corrected = True
-    record.error_message = None
-    db.commit()
-    db.refresh(record)
+    # 認証導入までは承認者を記録できないため None。
+    record.mark_approved(approved_metadata, new_path, approved_by=None)
+    try:
+        await asyncio.to_thread(_save_record, db, record)
+    except Exception:
+        logger.exception(
+            "ファイル移動後のDB更新に失敗しました。手動で整合を取ってください: id=%s path=%s",
+            document_id,
+            new_path,
+        )
+        raise
     return record.to_response()

@@ -25,5 +25,8 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "sqlite:///./storage/secudoc.db"
 
+    # アップロード1件あたりのサイズ上限（バイト）。既定 20MB。
+    MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024
+
 
 settings = Settings()
