@@ -148,7 +148,7 @@ async def upload_document(
     _validate_magic_bytes(content, expected_type)
 
     filename = Path(file.filename or "").name
-    response = await pipeline.process_document(content, filename)
+    response = await pipeline.process_document(content, filename, expected_type)
 
     # 認証導入までは登録担当を記録できないため None。
     record = DocumentRecord.from_response(response, uploaded_by=None)

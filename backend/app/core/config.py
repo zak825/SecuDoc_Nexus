@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "公文書自動フォルダ分けAPI"
     API_V1_STR: str = "/api/v1"
 
+    # OCR エンジンの選択。現在は "azure" のみ（"local" は Phase 2）。
+    OCR_ENGINE: str = "azure"
+
     AZURE_DOC_INTELLIGENCE_ENDPOINT: str = ""
     AZURE_DOC_INTELLIGENCE_KEY: str = ""
 

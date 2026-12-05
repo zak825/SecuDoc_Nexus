@@ -77,7 +77,7 @@ backend/
 2. [x] `slm_service.py`：`MAX_OCR_CHARS = 4000` でトリミング — 実装済みを確認、テスト追加（2026-12-05）
 3. [x] `pipeline_service.py`：ファイル実体の保存、標準リネーム規則、`approve_and_move_document`（コピー→検証→削除） — 完了（2026-12-05、承認前は AWAITING_APPROVAL/NEEDS_REVIEW に隔離、`backend/tests/test_pipeline_service.py`）
 4. [x] SQLAlchemy の `DocumentRecord`（`sqlite:///./storage/secudoc.db`、ステータス5種・メタデータ・`is_manually_corrected`・`uploaded_by`・`approved_by`）と、`documents.py` の `POST /upload`・`GET /{document_id}`・`POST /{document_id}/approve`・`GET /` を実ロジックへ結合 — 完了（2026-12-05、uploaded_by/approved_by は認証導入まで NULL、`backend/tests/test_documents_api.py`）
-5. [ ] `ocr_service.py`：`OcrEngine.extract_text(file_bytes, content_type) -> str` を定義し、既存処理を `AzureDocumentIntelligenceEngine` として切り出し。`OCR_ENGINE` 環境変数で切替（`LocalOcrEngine` は Phase 2）
+5. [x] `ocr_service.py`：`OcrEngine.extract_text(file_bytes, content_type) -> str` を定義し、既存処理を `AzureDocumentIntelligenceEngine` として切り出し。`OCR_ENGINE` 環境変数で切替（`LocalOcrEngine` は Phase 2） — 完了（2026-12-05、`create_ocr_engine` で選択、`backend/tests/test_ocr_service.py`）
 
 以降（Phase 1 残り）：認証・権限、非同期キュー、簡易UI。Phase 2：2画面対比UI、出力機能、Docker Compose 配布・オフラインパッケージ、ローカルOCR、GPU自動検出。
 

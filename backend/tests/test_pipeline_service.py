@@ -35,7 +35,7 @@ def storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def make_pipeline(raw: dict, ocr: Optional[FakeOcr] = None) -> DocumentPipelineService:
     """偽 OCR・偽 SLM・実検証サービスでパイプラインを組み立てる。"""
     return DocumentPipelineService(
-        ocr_service=ocr or FakeOcr(),
+        ocr_engine=ocr or FakeOcr(),
         slm_service=FakeSlm(raw),
         validation_service=ValidationService(confidence_threshold=0.85),
     )
@@ -96,7 +96,7 @@ def test_ensure_within_storage_rejects_outside_path(storage: Path) -> None:
 
 
 def test_high_confidence_is_awaiting_approval_and_quarantined(storage: Path) -> None:
-    response = asyncio.run(make_pipeline(GOOD_RAW).process_document(FILE_BYTES, "scan.pdf"))
+    response = asyncio.run(make_pipeline(GOOD_RAW).process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.AWAITING_APPROVAL
     saved = Path(response.destination_path)
@@ -109,14 +109,14 @@ def test_high_confidence_is_awaiting_approval_and_quarantined(storage: Path) -> 
 
 def test_low_confidence_is_needs_review(storage: Path) -> None:
     raw = {**GOOD_RAW, "issue_date": None}
-    response = asyncio.run(make_pipeline(raw).process_document(FILE_BYTES, "scan.pdf"))
+    response = asyncio.run(make_pipeline(raw).process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.NEEDS_REVIEW
     assert Path(response.destination_path).parent == storage / "NEEDS_REVIEW"
 
 
 def test_empty_slm_result_is_needs_review_with_message(storage: Path) -> None:
-    response = asyncio.run(make_pipeline({}).process_document(FILE_BYTES, "scan.pdf"))
+    response = asyncio.run(make_pipeline({}).process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.NEEDS_REVIEW
     assert response.error_message is not None
@@ -125,7 +125,7 @@ def test_empty_slm_result_is_needs_review_with_message(storage: Path) -> None:
 
 def test_ocr_failure_returns_failed_without_saving(storage: Path) -> None:
     pipeline = make_pipeline(GOOD_RAW, ocr=FakeOcr(error=RuntimeError("down")))
-    response = asyncio.run(pipeline.process_document(FILE_BYTES, "scan.pdf"))
+    response = asyncio.run(pipeline.process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.FAILED
     assert response.destination_path is None
@@ -134,7 +134,7 @@ def test_ocr_failure_returns_failed_without_saving(storage: Path) -> None:
 
 def test_traversal_in_upload_filename_stays_in_storage(storage: Path) -> None:
     response = asyncio.run(
-        make_pipeline(GOOD_RAW).process_document(FILE_BYTES, "../../evil.pdf")
+        make_pipeline(GOOD_RAW).process_document(FILE_BYTES, "../../evil.pdf", "application/pdf")
     )
     assert Path(response.destination_path).is_relative_to(storage)
 
@@ -144,7 +144,7 @@ def test_traversal_in_upload_filename_stays_in_storage(storage: Path) -> None:
 
 def _process(storage: Path) -> tuple[DocumentPipelineService, str, Path]:
     pipeline = make_pipeline(GOOD_RAW)
-    response = asyncio.run(pipeline.process_document(FILE_BYTES, "scan.pdf"))
+    response = asyncio.run(pipeline.process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
     return pipeline, response.document_id, Path(response.destination_path)
 
 

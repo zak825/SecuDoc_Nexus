@@ -29,7 +29,7 @@ class PipelineHolder:
     def build(self) -> DocumentPipelineService:
         """現在の設定でパイプラインを作る。"""
         return DocumentPipelineService(
-            ocr_service=self.ocr,
+            ocr_engine=self.ocr,
             slm_service=FakeSlm(self.raw),
             validation_service=ValidationService(confidence_threshold=0.85),
         )
@@ -257,3 +257,8 @@ def test_missing_columns_are_added_to_existing_table(tmp_path: Path) -> None:
     # 2回目は何も追加しない。
     assert add_missing_nullable_columns(engine) == []
     engine.dispose()
+
+
+def test_upload_passes_validated_content_type_to_ocr(client: TestClient, holder: PipelineHolder) -> None:
+    upload(client, name="scan.png", data=PNG_BYTES, content_type="application/octet-stream")
+    assert holder.ocr.content_types == ["image/png"]

@@ -12,7 +12,7 @@ from app.schemas.document import (
     DocumentProcessResponse,
     DocumentStatus,
 )
-from app.services.ocr_service import OCRService
+from app.services.ocr_service import OcrEngine, create_ocr_engine
 from app.services.slm_service import SLMService
 from app.services.validation_service import ValidationService
 
@@ -162,18 +162,26 @@ class DocumentPipelineService:
 
     def __init__(
         self,
-        ocr_service: Optional[OCRService] = None,
+        ocr_engine: Optional[OcrEngine] = None,
         slm_service: Optional[SLMService] = None,
         validation_service: Optional[ValidationService] = None,
     ) -> None:
-        self.ocr_service = ocr_service or OCRService()
+        # OCR エンジンは初回利用時に OCR_ENGINE 設定から生成する（設定誤りは FAILED として記録）。
+        self._ocr_engine = ocr_engine
         self.slm_service = slm_service or SLMService()
         self.validation_service = validation_service or ValidationService()
+
+    def _get_ocr_engine(self) -> OcrEngine:
+        """OCR エンジンを返す。未生成なら設定から生成する。"""
+        if self._ocr_engine is None:
+            self._ocr_engine = create_ocr_engine()
+        return self._ocr_engine
 
     async def process_document(
         self,
         file_bytes: bytes,
         filename: str,
+        content_type: str,
     ) -> DocumentProcessResponse:
         """文書を解析し、承認前の隔離領域に保存した結果を返す。
 
@@ -185,7 +193,7 @@ class DocumentPipelineService:
         logger.info("処理開始: id=%s size=%d", document_id, len(file_bytes))
 
         try:
-            ocr_text = await self.ocr_service.analyze_document(file_bytes)
+            ocr_text = await self._get_ocr_engine().extract_text(file_bytes, content_type)
         except Exception as exc:
             logger.exception("OCR段階で失敗しました: id=%s", document_id)
             return DocumentProcessResponse(
