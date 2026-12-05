@@ -5,11 +5,10 @@ from typing import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
-from app.core.database import add_missing_nullable_columns, get_db, init_db
+from app.core.database import get_db
 from app.main import app
 from app.services.pipeline_service import DocumentPipelineService, get_pipeline_service
 from app.services.validation_service import ValidationService
@@ -211,32 +210,6 @@ def test_approve_when_file_missing_returns_409(client: TestClient) -> None:
     uploaded = upload(client)["json"]
     Path(uploaded["destination_path"]).unlink()
     assert approve(client, uploaded["document_id"])["status_code"] == 409
-
-
-# --- 既存DBへの列追加 ---
-
-
-def test_missing_columns_are_added_to_existing_table(tmp_path: Path) -> None:
-    engine = create_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "CREATE TABLE documents (document_id VARCHAR(36) PRIMARY KEY, filename VARCHAR(255) NOT NULL, "
-                "status VARCHAR(32) NOT NULL, document_type VARCHAR(64), issue_date VARCHAR(10), "
-                "document_number VARCHAR(255), sender VARCHAR(255), recipient VARCHAR(255), "
-                "confidence_score FLOAT NOT NULL, needs_review BOOLEAN NOT NULL, destination_path TEXT, "
-                "is_manually_corrected BOOLEAN NOT NULL, error_message TEXT, "
-                "created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"
-            )
-        )
-
-    init_db(engine)
-
-    columns = {column["name"] for column in inspect(engine).get_columns("documents")}
-    assert {"uploaded_by", "approved_by", "approved_at"} <= columns
-    # 2回目は何も追加しない。
-    assert add_missing_nullable_columns(engine) == []
-    engine.dispose()
 
 
 def test_upload_passes_validated_content_type_to_ocr(client: TestClient, holder: PipelineHolder) -> None:

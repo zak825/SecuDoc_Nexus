@@ -1,8 +1,11 @@
 import logging
+import sqlite3
 from pathlib import Path
-from typing import Generator, Optional
+from typing import Any, Generator, Optional
 
-from sqlalchemy import Engine, create_engine, inspect, text
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection, Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -10,9 +13,36 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
+# Alembic 導入前（create_all で作った DB）を引き継ぐときに付けるリビジョン。
+BASELINE_REVISION = "0001"
+# Alembic 導入前の DB に後から ALTER TABLE で足していた列（0001 には含まれる）。
+_LEGACY_ADDED_COLUMNS: dict[str, str] = {
+    "uploaded_by": "VARCHAR(64)",
+    "approved_by": "VARCHAR(64)",
+    "approved_at": "DATETIME",
+}
+# SQLite で書き込みが競合したときに待つ時間（ミリ秒）。
+SQLITE_BUSY_TIMEOUT_MS = 5000
+
 
 class Base(DeclarativeBase):
     """全ORMモデルの基底クラス。"""
+
+
+@event.listens_for(Engine, "connect")
+def _configure_sqlite_connection(dbapi_connection: Any, _: Any) -> None:
+    """SQLite 接続ごとに WAL・外部キー・待ち時間を設定する（ワーカーと API の同時書き込み対策）。"""
+    if not isinstance(dbapi_connection, sqlite3.Connection):
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute(f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}")
+    finally:
+        cursor.close()
 
 
 def _build_engine() -> Engine:
@@ -21,7 +51,7 @@ def _build_engine() -> Engine:
     if url.get_backend_name() == "sqlite":
         # FastAPI はリクエストごとに別スレッドでセッションを使うため必要。
         connect_args["check_same_thread"] = False
-    return create_engine(settings.DATABASE_URL, connect_args=connect_args, future=True)
+    return create_engine(settings.DATABASE_URL, connect_args=connect_args)
 
 
 engine = _build_engine()
@@ -44,48 +74,52 @@ def _ensure_sqlite_directory() -> None:
     Path(database).expanduser().parent.mkdir(parents=True, exist_ok=True)
 
 
-def add_missing_nullable_columns(target_engine: Engine) -> list[str]:
-    """既存テーブルに無い NULL 許容列を ALTER TABLE ADD COLUMN で追加し、追加した列名を返す。
+def _adopt_legacy_database(connection: Connection) -> bool:
+    """Alembic 導入前に create_all で作った DB なら、不足列を補って基準リビジョンを付ける。
 
-    本格的なマイグレーション（Alembic）導入までの簡易措置。NOT NULL 列が欠けている場合は
-    自動追加できないため例外を送出する。
+    引き継いだ場合は True を返す。
     """
-    inspector = inspect(target_engine)
-    existing_tables = set(inspector.get_table_names())
-    added: list[str] = []
-    with target_engine.begin() as connection:
-        for table in Base.metadata.sorted_tables:
-            if table.name not in existing_tables:
-                continue
-            existing_columns = {column["name"] for column in inspector.get_columns(table.name)}
-            for column in table.columns:
-                if column.name in existing_columns:
-                    continue
-                if not column.nullable:
-                    raise RuntimeError(
-                        f"{table.name}.{column.name} は NOT NULL のため自動追加できません。"
-                        "データベースを作り直してください。"
-                    )
-                column_type = column.type.compile(dialect=target_engine.dialect)
-                connection.execute(
-                    text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {column_type}')
-                )
-                added.append(f"{table.name}.{column.name}")
-    if added:
-        logger.info("既存テーブルへ列を追加しました: %s", ", ".join(added))
-    return added
+    inspector = inspect(connection)
+    tables = set(inspector.get_table_names())
+    if "documents" not in tables or "alembic_version" in tables:
+        return False
+
+    existing = {column["name"] for column in inspector.get_columns("documents")}
+    for name, column_type in _LEGACY_ADDED_COLUMNS.items():
+        if name not in existing:
+            connection.execute(text(f'ALTER TABLE "documents" ADD COLUMN "{name}" {column_type}'))
+    connection.commit()
+    command.stamp(_alembic_config(connection), BASELINE_REVISION)
+    logger.info("Alembic 導入前の DB を引き継ぎました（リビジョン %s を付与）。", BASELINE_REVISION)
+    return True
+
+
+def _alembic_config(connection: Connection) -> Config:
+    """接続を渡した Alembic 設定を作る（ログ設定はアプリ側のものを保つ）。"""
+    config = Config(str(ALEMBIC_INI))
+    config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    config.attributes["connection"] = connection
+    config.attributes["configure_logger"] = False
+    return config
+
+
+def run_migrations(target_engine: Engine) -> None:
+    """alembic upgrade head を実行し、スキーマを最新にする。"""
+    # モデルを import してメタデータに登録する（env.py の autogenerate 用）。
+    import app.models  # noqa: F401
+
+    with target_engine.connect() as connection:
+        _adopt_legacy_database(connection)
+        command.upgrade(_alembic_config(connection), "head")
+        connection.commit()
 
 
 def init_db(target_engine: Optional[Engine] = None) -> None:
-    """保存先ディレクトリを用意し、未作成のテーブル・列を作成する。"""
+    """保存先ディレクトリを用意し、マイグレーションを最新まで適用する（起動時に呼ぶ）。"""
     bind = target_engine or engine
     if target_engine is None:
         _ensure_sqlite_directory()
-    # モデルを import してメタデータに登録してから create_all する。
-    import app.models  # noqa: F401
-
-    Base.metadata.create_all(bind=bind)
-    add_missing_nullable_columns(bind)
+    run_migrations(bind)
     logger.info("データベース初期化完了")
 
 

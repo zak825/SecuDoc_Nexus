@@ -90,7 +90,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `OCR_ENGINE`（`azure` / `local` / `fake`）で切り替える `get_ocr_engine()` を作る。`local` は Phase 2 まで `NotImplementedError` ではなく「未対応」という設定エラーを返す。
 - `OLLAMA_MODEL` の既定値を `llama3:8b-instruct-q4_K_M` に直す。`.env.example` も更新する。
 
-### [ ] P1-04 Alembic 導入（2h）
+### [x] P1-04 Alembic 導入（2h）
+- **完了：2026-12-05（実績 1h）。初期マイグレーション 0001、起動時の upgrade head、SQLite の WAL・外部キー・busy_timeout を設定。Alembic 導入前の DB は不足列を補って 0001 を付けて引き継ぐ。モデルとマイグレーションの差分をテストで検知する。**
 - `backend/alembic/` を作り、現行の `documents` テーブルを初期マイグレーションにする。`init_db()` の `create_all` は廃止し、起動時に `alembic upgrade head` を実行する。
 - SQLite では WAL モードを有効にする（ワーカーと API の同時書き込み対策）。
 
