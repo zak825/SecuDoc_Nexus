@@ -67,18 +67,13 @@ def test_standardized_filename_fills_unknown_for_missing_values() -> None:
     assert build_standardized_filename(metadata, "a.pdf") == "2026-04-01_不明_通知書_不明.pdf"
 
 
-def test_quarantine_path_uses_status_directory_and_id_prefix(storage: Path) -> None:
+def test_quarantine_path_uses_single_directory_and_id_prefix(storage: Path) -> None:
     document_id = "12345678-aaaa-bbbb-cccc-dddddddddddd"
-    path = build_quarantine_path(DocumentStatus.AWAITING_APPROVAL, "../secret.pdf", document_id)
-    assert path == storage / "AWAITING_APPROVAL" / "12345678_secret.pdf"
+    path = build_quarantine_path("../secret.pdf", document_id)
+    assert path == storage / "QUARANTINE" / "12345678_secret.pdf"
 
-    path = build_quarantine_path(DocumentStatus.NEEDS_REVIEW, "a.pdf", document_id)
-    assert path == storage / "NEEDS_REVIEW" / "12345678_a.pdf"
-
-
-def test_quarantine_path_rejects_non_quarantine_status() -> None:
-    with pytest.raises(ValueError):
-        build_quarantine_path(DocumentStatus.APPROVED, "a.pdf", "12345678")
+    path = build_quarantine_path('a<b>:c.pdf', document_id)
+    assert path == storage / "QUARANTINE" / "12345678_a_b__c.pdf"
 
 
 def test_approved_path_sanitizes_document_type(storage: Path) -> None:
@@ -100,7 +95,7 @@ def test_high_confidence_is_awaiting_approval_and_quarantined(storage: Path) -> 
 
     assert response.status == DocumentStatus.AWAITING_APPROVAL
     saved = Path(response.destination_path)
-    assert saved.parent == storage / "AWAITING_APPROVAL"
+    assert saved.parent == storage / "QUARANTINE"
     assert saved.name == f"{response.document_id[:8]}_scan.pdf"
     assert saved.read_bytes() == FILE_BYTES
     # 承認前に APPROVED 配下へ置かれていないこと。
@@ -112,7 +107,8 @@ def test_low_confidence_is_needs_review(storage: Path) -> None:
     response = asyncio.run(make_pipeline(raw).process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.NEEDS_REVIEW
-    assert Path(response.destination_path).parent == storage / "NEEDS_REVIEW"
+    assert Path(response.destination_path).parent == storage / "QUARANTINE"
+    assert not (storage / "APPROVED").exists()
 
 
 def test_empty_slm_result_is_needs_review_with_message(storage: Path) -> None:
@@ -120,7 +116,48 @@ def test_empty_slm_result_is_needs_review_with_message(storage: Path) -> None:
 
     assert response.status == DocumentStatus.NEEDS_REVIEW
     assert response.error_message is not None
-    assert Path(response.destination_path).is_file()
+    saved = Path(response.destination_path)
+    assert saved.is_file()
+    assert saved.parent == storage / "QUARANTINE"
+    assert not (storage / "APPROVED").exists()
+
+
+def test_slm_retry_exhausted_is_needs_review_in_quarantine(storage: Path) -> None:
+    """SLM が2回とも JSON 不正でも例外にならず、NEEDS_REVIEW で隔離されること。"""
+    import httpx
+
+    from app.services.slm_service import SLMService
+
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, json={"response": "これはJSONではありません"})
+
+    async def run() -> object:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            pipeline = DocumentPipelineService(
+                ocr_engine=FakeOcr(),
+                slm_service=SLMService(client=client),
+                validation_service=ValidationService(confidence_threshold=0.85),
+            )
+            return await pipeline.process_document(FILE_BYTES, "scan.pdf", "application/pdf")
+
+    response = asyncio.run(run())
+
+    assert len(calls) == 2
+    assert response.status == DocumentStatus.NEEDS_REVIEW
+    assert Path(response.destination_path).parent == storage / "QUARANTINE"
+    assert not (storage / "APPROVED").exists()
+
+
+def test_failed_message_does_not_leak_exception_details(storage: Path) -> None:
+    pipeline = make_pipeline(GOOD_RAW, ocr=FakeOcr(error=RuntimeError("C:/secret/path down")))
+    response = asyncio.run(pipeline.process_document(FILE_BYTES, "scan.pdf", "application/pdf"))
+
+    assert response.error_message == pipeline_service.OCR_FAILED_MESSAGE
+    assert "RuntimeError" not in response.error_message
+    assert "secret" not in response.error_message
 
 
 def test_ocr_failure_returns_failed_without_saving(storage: Path) -> None:

@@ -18,13 +18,17 @@ from app.services.validation_service import ValidationService
 
 logger = logging.getLogger(__name__)
 
-# 承認前の隔離領域。AI の判定結果に関わらず、承認されるまではここから出さない。
-AWAITING_APPROVAL_DIR = "AWAITING_APPROVAL"
-NEEDS_REVIEW_DIR = "NEEDS_REVIEW"
+# 承認前の隔離領域。AI の判定結果（確信度）に関わらず、承認されるまではここから出さない。
+QUARANTINE_DIR = "QUARANTINE"
 # 承認後の保存先。人が承認したときだけ移動する。
 APPROVED_DIR = "APPROVED"
 UNKNOWN_TYPE_DIR = "未分類"
 UNKNOWN_VALUE = "不明"
+
+# 利用者に見せる定型エラーメッセージ（例外の詳細や内部パスはログにだけ出す）。
+OCR_FAILED_MESSAGE = "OCR処理に失敗しました。管理者にお問い合わせください。"
+SAVE_FAILED_MESSAGE = "ファイルの保存に失敗しました。管理者にお問い合わせください。"
+SLM_EMPTY_MESSAGE = "SLMからメタデータを取得できなかったため要確認として登録しました。"
 
 _UNSAFE_PATH_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
@@ -88,20 +92,13 @@ def build_standardized_filename(metadata: DocumentMetadata, original_filename: s
     return "_".join(parts) + ext
 
 
-def build_quarantine_path(
-    status: DocumentStatus,
-    original_filename: str,
-    document_id: str,
-) -> Path:
-    """承認前の保存先 storage/<AWAITING_APPROVAL|NEEDS_REVIEW>/{id8}_{name} を返す。"""
-    if status == DocumentStatus.AWAITING_APPROVAL:
-        directory = AWAITING_APPROVAL_DIR
-    elif status == DocumentStatus.NEEDS_REVIEW:
-        directory = NEEDS_REVIEW_DIR
-    else:
-        raise ValueError(f"隔離領域を持たないステータスです: {status.value}")
+def build_quarantine_path(original_filename: str, document_id: str) -> Path:
+    """承認前の保存先 storage/QUARANTINE/{document_id[:8]}_{safe_filename} を返す。
+
+    PENDING・AWAITING_APPROVAL・NEEDS_REVIEW・FAILED のいずれも、確信度にかかわらずここに置く。
+    """
     filename = build_quarantine_filename(original_filename, document_id)
-    return ensure_within_storage(storage_root() / directory / filename)
+    return ensure_within_storage(storage_root() / QUARANTINE_DIR / filename)
 
 
 def build_approved_path(metadata: DocumentMetadata, original_filename: str) -> Path:
@@ -194,7 +191,7 @@ class DocumentPipelineService:
 
         try:
             ocr_text = await self._get_ocr_engine().extract_text(file_bytes, content_type)
-        except Exception as exc:
+        except Exception:
             logger.exception("OCR段階で失敗しました: id=%s", document_id)
             return DocumentProcessResponse(
                 document_id=document_id,
@@ -202,7 +199,7 @@ class DocumentPipelineService:
                 status=DocumentStatus.FAILED,
                 metadata=None,
                 destination_path=None,
-                error_message=f"OCR処理に失敗しました: {type(exc).__name__}",
+                error_message=OCR_FAILED_MESSAGE,
             )
 
         if not ocr_text.strip():
@@ -218,10 +215,10 @@ class DocumentPipelineService:
         )
 
         try:
-            destination = build_quarantine_path(status, safe_filename, document_id)
+            destination = build_quarantine_path(safe_filename, document_id)
             destination = await asyncio.to_thread(_ensure_unique_path, destination)
             await asyncio.to_thread(_write_bytes, destination, file_bytes)
-        except (OSError, FileMoveError) as exc:
+        except (OSError, FileMoveError):
             logger.exception("ファイル保存に失敗しました: id=%s", document_id)
             return DocumentProcessResponse(
                 document_id=document_id,
@@ -229,12 +226,12 @@ class DocumentPipelineService:
                 status=DocumentStatus.FAILED,
                 metadata=metadata,
                 destination_path=None,
-                error_message=f"ファイル保存に失敗しました: {type(exc).__name__}",
+                error_message=SAVE_FAILED_MESSAGE,
             )
 
         error_message = None
         if not raw_metadata:
-            error_message = "SLMからメタデータを取得できなかったため要確認として登録しました。"
+            error_message = SLM_EMPTY_MESSAGE
 
         destination_str = destination.as_posix()
         logger.info(

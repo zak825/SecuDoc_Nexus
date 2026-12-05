@@ -99,7 +99,8 @@ def test_upload_high_confidence_is_awaiting_approval(client: TestClient, storage
     assert body["metadata"]["document_type"] == "通知書"
     assert body["uploaded_by"] is None
     assert body["is_manually_corrected"] is False
-    assert Path(body["destination_path"]).parent == storage / "AWAITING_APPROVAL"
+    assert Path(body["destination_path"]).parent == storage / "QUARANTINE"
+    assert not (storage / "APPROVED").exists()
 
 
 def test_upload_low_confidence_is_needs_review(client: TestClient, holder: PipelineHolder) -> None:

@@ -18,7 +18,7 @@ from app.services.ocr_service import (
     OcrEngine,
     create_ocr_engine,
 )
-from app.services.pipeline_service import DocumentPipelineService
+from app.services.pipeline_service import OCR_FAILED_MESSAGE, DocumentPipelineService
 from app.services.validation_service import ValidationService
 from tests.fakes import GOOD_RAW, PDF_BYTES, FakeSlm
 
@@ -150,4 +150,4 @@ def test_pipeline_records_failed_when_engine_misconfigured(
 
     assert response.status == DocumentStatus.FAILED
     assert response.destination_path is None
-    assert "OCRConfigurationError" in (response.error_message or "")
+    assert response.error_message == OCR_FAILED_MESSAGE

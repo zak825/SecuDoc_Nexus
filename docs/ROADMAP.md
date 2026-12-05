@@ -62,7 +62,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - 【手作業】プロジェクト資料の `design/color-palette.md` を `docs/design/color-palette.md` にコピーする。
 - `requirements.txt` を本番用と開発用（`requirements-dev.txt`：pytest, pytest-asyncio, respx など）に分ける。
 
-### [ ] P1-01 承認前の文書を正式フォルダに入れない（最優先・3h）
+### [x] P1-01 承認前の文書を正式フォルダに入れない（最優先・3h）
+- **完了：2026-12-05（実績 0.5h）。AWAITING_APPROVAL の追加・HITL の分岐は実装済みだった。保存先を storage/QUARANTINE/ に統一し、error_message を定型文に変更。見積より短いのは大半が実装済みだったため。**
 - 現状の問題：確信度が高い文書が処理の時点で `APPROVED/` に書き込まれ、ステータスは `PENDING` のまま。`DocumentStatus` に `AWAITING_APPROVAL` がない。HITL の原則と FR-04 に反する。
 - `schemas/document.py`：`DocumentStatus` に `AWAITING_APPROVAL` を追加して5種にする。
 - `pipeline_service.py`：
