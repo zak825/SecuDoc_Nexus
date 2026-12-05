@@ -82,7 +82,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
   - `pipeline_service`：コピー→検証→削除。サイズ不一致のとき元ファイルが残ること。パストラバーサル（`../` を含む sender など）。
 - 完了条件：`pytest` が通り、上の各項目に少なくとも1件ずつテストがあること。
 
-### [ ] P1-03 OCR アダプタ化（持ち越し・3h）
+### [x] P1-03 OCR アダプタ化（持ち越し・3h）
+- **完了：2026-12-05（実績 0.5h）。OcrEngine・Azure 実装・OCR_ENGINE での切り替えは実装済みだった。FakeOcrEngine と APP_ENV を追加し、ファクトリ名を get_ocr_engine に統一、OLLAMA_MODEL の既定値を修正。SDK の移行は実機の Azure で確認できないため見送り（P1-09 の実機確認後に再検討）。**
 - `ocr_service.py` に抽象クラス `OcrEngine.extract_text(file_bytes: bytes, content_type: str) -> str` を定義する。
 - 既存の処理を `AzureDocumentIntelligenceEngine` として切り出す。可能なら SDK を `azure-ai-formrecognizer` から後継の `azure-ai-documentintelligence` に移行する（1時間で終わらなければ見送り）。
 - `FakeOcrEngine` を作る。固定テキストを返し、開発とテスト専用。`APP_ENV=production` では選べないようにする。

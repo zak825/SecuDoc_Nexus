@@ -2,9 +2,10 @@
 
 from app.services.ocr_service import (
     AzureDocumentIntelligenceEngine,
+    FakeOcrEngine,
     OCRConfigurationError,
     OcrEngine,
-    create_ocr_engine,
+    get_ocr_engine,
 )
 from app.services.pipeline_service import (
     ApprovalValidationError,
@@ -23,6 +24,7 @@ __all__ = [
     "ApprovalValidationError",
     "AzureDocumentIntelligenceEngine",
     "DocumentPipelineService",
+    "FakeOcrEngine",
     "FileMoveError",
     "OCRConfigurationError",
     "OcrEngine",
@@ -32,6 +34,6 @@ __all__ = [
     "build_approved_path",
     "build_quarantine_path",
     "build_standardized_filename",
-    "create_ocr_engine",
+    "get_ocr_engine",
     "get_pipeline_service",
 ]

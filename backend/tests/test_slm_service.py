@@ -225,3 +225,9 @@ def test_module_constants_match_spec() -> None:
     # CLAUDE.md の仕様（最大2回試行・4,000文字トリミング）と一致していること。
     assert slm_service.MAX_ATTEMPTS == 2
     assert slm_service.MAX_OCR_CHARS == 4000
+
+
+def test_default_ollama_model_is_quantized_llama3() -> None:
+    from app.core.config import Settings
+
+    assert Settings.model_fields["OLLAMA_MODEL"].default == "llama3:8b-instruct-q4_K_M"

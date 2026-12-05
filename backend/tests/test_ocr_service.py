@@ -1,4 +1,4 @@
-"""OCR アダプタ（OcrEngine / AzureDocumentIntelligenceEngine / create_ocr_engine）のテスト。
+"""OCR アダプタ（OcrEngine / AzureDocumentIntelligenceEngine / get_ocr_engine）のテスト。
 
 Azure への実通信は行わず、SDK クライアントを偽物に差し替える。
 """
@@ -13,10 +13,12 @@ import pytest
 from app.core.config import settings
 from app.schemas.document import DocumentStatus
 from app.services.ocr_service import (
+    FAKE_OCR_TEXT,
     AzureDocumentIntelligenceEngine,
+    FakeOcrEngine,
     OCRConfigurationError,
     OcrEngine,
-    create_ocr_engine,
+    get_ocr_engine,
 )
 from app.services.pipeline_service import OCR_FAILED_MESSAGE, DocumentPipelineService
 from app.services.validation_service import ValidationService
@@ -44,28 +46,59 @@ class FakeAzureClient:
         return SimpleNamespace(result=lambda: self._result)
 
 
-# --- create_ocr_engine ---
+# --- get_ocr_engine ---
 
 
 def test_factory_returns_azure_engine_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "OCR_ENGINE", "azure")
-    engine = create_ocr_engine()
+    engine = get_ocr_engine()
     assert isinstance(engine, AzureDocumentIntelligenceEngine)
     assert isinstance(engine, OcrEngine)
 
 
 def test_factory_ignores_case_and_spaces() -> None:
-    assert isinstance(create_ocr_engine("  AZURE "), AzureDocumentIntelligenceEngine)
+    assert isinstance(get_ocr_engine("  AZURE "), AzureDocumentIntelligenceEngine)
 
 
 def test_factory_reports_local_as_phase2() -> None:
-    with pytest.raises(OCRConfigurationError, match="Phase 2"):
-        create_ocr_engine("local")
+    with pytest.raises(OCRConfigurationError, match="未対応"):
+        get_ocr_engine("local")
+
+
+def test_factory_returns_fake_engine_outside_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "APP_ENV", "development")
+    assert isinstance(get_ocr_engine("fake"), FakeOcrEngine)
+
+
+def test_factory_rejects_fake_engine_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "APP_ENV", " Production ")
+    with pytest.raises(OCRConfigurationError, match="production"):
+        get_ocr_engine("fake")
+    # 本番でも Azure は選べる。
+    assert isinstance(get_ocr_engine("azure"), AzureDocumentIntelligenceEngine)
+
+
+def test_fake_engine_returns_fixed_text_and_validates_input() -> None:
+    engine = FakeOcrEngine()
+    assert asyncio.run(engine.extract_text(PDF_BYTES, "application/pdf")) == FAKE_OCR_TEXT
+    with pytest.raises(ValueError):
+        asyncio.run(engine.extract_text(b"", "application/pdf"))
+
+
+def test_fake_engine_text_yields_awaiting_approval(storage: Path) -> None:
+    """固定テキストと正しい抽出結果なら、検証を通って AWAITING_APPROVAL になること。"""
+    pipeline = DocumentPipelineService(
+        ocr_engine=FakeOcrEngine(),
+        slm_service=FakeSlm(GOOD_RAW),
+        validation_service=ValidationService(confidence_threshold=0.85),
+    )
+    response = asyncio.run(pipeline.process_document(PDF_BYTES, "scan.pdf", "application/pdf"))
+    assert response.status == DocumentStatus.AWAITING_APPROVAL
 
 
 def test_factory_rejects_unknown_engine() -> None:
     with pytest.raises(OCRConfigurationError, match="不明な OCR_ENGINE"):
-        create_ocr_engine("tesseract")
+        get_ocr_engine("tesseract")
 
 
 # --- AzureDocumentIntelligenceEngine ---

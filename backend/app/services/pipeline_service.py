@@ -12,7 +12,7 @@ from app.schemas.document import (
     DocumentProcessResponse,
     DocumentStatus,
 )
-from app.services.ocr_service import OcrEngine, create_ocr_engine
+from app.services.ocr_service import OcrEngine, get_ocr_engine
 from app.services.slm_service import SLMService
 from app.services.validation_service import ValidationService
 
@@ -171,7 +171,7 @@ class DocumentPipelineService:
     def _get_ocr_engine(self) -> OcrEngine:
         """OCR エンジンを返す。未生成なら設定から生成する。"""
         if self._ocr_engine is None:
-            self._ocr_engine = create_ocr_engine()
+            self._ocr_engine = get_ocr_engine()
         return self._ocr_engine
 
     async def process_document(

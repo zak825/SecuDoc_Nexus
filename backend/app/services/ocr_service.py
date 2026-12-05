@@ -119,22 +119,58 @@ class AzureDocumentIntelligenceEngine(OcrEngine):
         return text
 
 
+# FakeOcrEngine が返す固定テキスト（架空の通知書）。
+FAKE_OCR_TEXT = (
+    "市総第12号\n"
+    "令和8年4月1日\n"
+    "△△株式会社 代表取締役 様\n"
+    "○○市長\n"
+    "通知書\n"
+    "このたびの申請について、下記のとおり決定したので通知します。"
+)
+
+
+class FakeOcrEngine(OcrEngine):
+    """固定テキストを返す開発・テスト専用の OCR。APP_ENV=production では選べない。"""
+
+    name = "fake"
+
+    def __init__(self, text: str = FAKE_OCR_TEXT) -> None:
+        self._text = text
+
+    async def extract_text(self, file_bytes: bytes, content_type: str) -> str:
+        """入力を検証したうえで、ファイルの中身にかかわらず固定テキストを返す。"""
+        _validate_input(file_bytes, content_type)
+        logger.info("OCR完了: engine=%s chars=%d（固定テキスト）", self.name, len(self._text))
+        return self._text
+
+
 # OCR_ENGINE の値と実装クラスの対応。ローカルOCR（YomiToku 等）は Phase 2 で追加する。
 OCR_ENGINES: dict[str, type[OcrEngine]] = {
     AzureDocumentIntelligenceEngine.name: AzureDocumentIntelligenceEngine,
+    FakeOcrEngine.name: FakeOcrEngine,
 }
 PLANNED_ENGINES = frozenset({"local"})
+# 本番環境（APP_ENV=production）で選んではいけないエンジン。
+DEVELOPMENT_ONLY_ENGINES = frozenset({FakeOcrEngine.name})
 
 
-def create_ocr_engine(engine_name: Optional[str] = None) -> OcrEngine:
-    """OCR_ENGINE 設定（または引数）に対応する OCR エンジンを生成する。"""
+def get_ocr_engine(engine_name: Optional[str] = None) -> OcrEngine:
+    """OCR_ENGINE 設定（または引数）に対応する OCR エンジンを生成する。
+
+    未対応・不明なエンジンや、本番環境での開発専用エンジンの指定は OCRConfigurationError。
+    """
     name = (engine_name if engine_name is not None else settings.OCR_ENGINE).strip().lower()
+    if name in DEVELOPMENT_ONLY_ENGINES and settings.APP_ENV.strip().lower() == "production":
+        raise OCRConfigurationError(
+            f"OCR_ENGINE={name} は開発・テスト専用のため APP_ENV=production では使えません。"
+        )
     engine_class = OCR_ENGINES.get(name)
     if engine_class is not None:
         return engine_class()
     if name in PLANNED_ENGINES:
         raise OCRConfigurationError(
-            f"OCR_ENGINE={name} は Phase 2 で実装予定のため、現在は利用できません。"
+            f"OCR_ENGINE={name} は未対応です（Phase 2 で実装予定）。"
             f"利用可能: {', '.join(sorted(OCR_ENGINES))}"
         )
     raise OCRConfigurationError(
