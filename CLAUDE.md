@@ -99,4 +99,4 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 | Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 |
 | Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 |
 
-**次に着手するタスク：P1-09（【手作業】Azure VM での実機確認。手順とコマンドの提示のみ）→ Phase 1 完了後に Phase1 ブランチの main へのマージ判断 → P2-01**
+**次に着手するタスク：P1-03 の追加分（Ollama に `num_ctx`・`keep_alive` を設定値で渡す。未実装）→ Phase1 ブランチの main へのマージ判断（ユーザーの指示待ち）→ P2-01**

@@ -1,6 +1,6 @@
 # SecuDoc_Nexus 実装ロードマップ
 
-- 作成日：2026-12-05（GitHub main の状態をもとに作成）
+- 作成日：2026-12-05（GitHub main の状態をもとに作成）／最終更新：2026-12-16（P1-09 の実機確認結果、差出人・宛先の定義、GPU 検証の WSL2 への切り替えを反映）
 - 使い方：Claude Code には「P1-03 をやって」のようにタスクIDで指示する。着手時に該当タスクを読み、完了したら `[ ]` を `[x]` にして完了日と実績時間を書き込む。
 - 見積の前提：平時 1日2.5h、冬休み 1日7.5h（12/31〜1/2 は休み）。
 
@@ -77,7 +77,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - **完了：2026-12-05（実績 0.7h）。slm・pipeline・API のテストは実装済みだった。conftest.py（保存先・インメモリ SQLite）と validation_service のテストを追加し、小文字の和暦略号（r6.4.1 など）が変換できない不具合を修正。テスト 101 件通過。**
 - `backend/tests/` を作成する。`conftest.py` には、tmp_path を保存先にした設定、インメモリ SQLite、`TestClient`、Ollama と OCR のモックを用意する。
 - テスト対象：
-  - `slm_service`：リトライが2回で止まること、4,000文字トリミング、壊れた JSON の切り出し。
+  - `slm_service`：リトライが2回で止まること、入力のトリミング（P2-02 で冒頭＋末尾方式に変更する。文字数は設定値）、壊れた JSON の切り出し。
   - `validation_service`：和暦（令和元年・R6・平成31年など）、確信度の境界値 0.85。
   - `pipeline_service`：コピー→検証→削除。サイズ不一致のとき元ファイルが残ること。パストラバーサル（`../` を含む sender など）。
 - 完了条件：`pytest` が通り、上の各項目に少なくとも1件ずつテストがあること。
@@ -89,6 +89,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `FakeOcrEngine` を作る。固定テキストを返し、開発とテスト専用。`APP_ENV=production` では選べないようにする。
 - `OCR_ENGINE`（`azure` / `local` / `fake`）で切り替える `get_ocr_engine()` を作る。`local` は Phase 2 まで `NotImplementedError` ではなく「未対応」という設定エラーを返す。
 - `OLLAMA_MODEL` の既定値を `llama3:8b-instruct-q4_K_M` に直す。`.env.example` も更新する。
+- 【P1-09 の実測を受けて追加】Ollama 呼び出しで `options.num_ctx` を必ず指定する（`OLLAMA_NUM_CTX`、既定4096）。指定しないと既定の文脈長を超えた入力が警告なしに切り捨てられる。あわせて `keep_alive` を設定値（`OLLAMA_KEEP_ALIVE`）で渡せるようにし、アイドル後の初回にモデル読み込み（実測約10秒）が発生しないようにする。`num_thread` は指定しない（実測で効果なし）。
 
 ### [x] P1-04 Alembic 導入（2h）
 - **完了：2026-12-05（実績 1h）。初期マイグレーション 0001、起動時の upgrade head、SQLite の WAL・外部キー・busy_timeout を設定。Alembic 導入前の DB は不足列を補って 0001 を付けて引き継ぐ。モデルとマイグレーションの差分をテストで検知する。**
@@ -127,14 +128,42 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `POST /upload` はファイルを QUARANTINE に保存し、`PENDING` のレコードを作って 202 を即座に返す。
 - アプリの lifespan で `asyncio.Queue` とワーカーを起動する。同時実行数は `OLLAMA_MAX_CONCURRENCY`（既定1）で決める。Redis や Celery は使わない。
 - 起動時に `PENDING` のまま残っているレコードをキューに積み直す（クラッシュからの復旧）。
-- 1件あたりの処理時間の上限は `PROCESS_TIMEOUT_SEC`（既定300）とし、超えたら `FAILED` にする。
+- 1件あたりの処理時間の上限は `PROCESS_TIMEOUT_SEC`（既定300）とし、超えたら `FAILED` にする。CPU 構成では1件1〜数分かかる実測があるため、既定値を下げない。
 - `POST /{id}/retry` で FAILED の文書を PENDING に戻して再投入する。
 - 完了条件：アップロード直後は PENDING、ワーカーの処理後は AWAITING_APPROVAL か NEEDS_REVIEW になることを、モックを使ったテストで確認する。
 
-### [ ] P1-09 【手作業】Azure VM 構築と実機での疎通確認（4h）
+### [x] P1-09 【手作業】Azure VM 構築と実機での疎通確認（4h）— 完了：2026-12-16（実績時間は未記入）
 - 元の STEP 4〜6 を行う：VM 作成、Docker と Ollama の導入、モデル取得、`nslookup` で Private Endpoint が `10.0.2.x` に解決されることの確認。
 - 実際の Document Intelligence と Ollama で、ダミー文書3件を Swagger UI から流す。1件あたりの処理時間を記録する（プレゼンで使う数値になる）。
 - 【今週中に確認】GPU クォータ申請の結果。Azure for Students では GPU クォータが通らないこともある。通っていなければ P2-13 の代替案に切り替える。
+
+**結果（2026-12-16）：STEP 4〜6、Swagger UI でのダミー文書3件の投入、GPU クォータの確認まで完了。**
+
+- GPU クォータ：Standard NCASv3_T4 Family（Japan East、4 vCPU）を申請したが却下（Azure for Students は GPU クォータの引き上げ対象外）。P2-13 を WSL2 での検証に切り替えた。
+- 構築内容（当初計画からの変更点を含む）
+  - `vm-doc-backend`：Ubuntu **24.04** LTS（22.04 が選択肢になかったため）、`Standard_D4as_v4`（4 vCPU / 16GB。v5 が選択肢になかったため）、Standard SSD 64GB、自動シャットダウン 23:00（JST）。
+  - パブリックIPを付与し、NSG で SSH（22）だけを自分の IP に限定して開放。新しい VNet はサブネットが既定でプライベート（暗黙の外向き通信なし）で、NAT Gateway は予算に合わないため。アプリのポートは公開せず、Swagger UI は SSH ポート転送（`ssh -L 8000:127.0.0.1:8000`）で開く。
+  - Ollama は Docker コンテナで稼働し、`127.0.0.1:11434` のみに公開（P2-10 の Compose 構成と同じ形）。モデル：`llama3:8b-instruct-q4_K_M`、比較用に `qwen2.5:7b-instruct-q4_K_M` も取得済み。
+  - SSH 鍵は手元 PC の `~/.ssh/` に置き、本人のみ読み取り可の権限にした（`~/.ssh/config` に `secudoc-vm` として登録）。
+- 閉域の確認結果（展示の根拠として使う）
+  - VM 内：`nslookup di-doc-classifier-dev.cognitiveservices.azure.com` → `10.0.2.x`。Document Intelligence API（`documentModels`）→ **200**。
+  - 手元 PC（インターネット側）：同じ URL・正しいキー → **403**（パブリックアクセス拒否）。
+- CPU 推論の実測（架空の通知文 約390文字、`format: json`、`num_ctx: 4096`）
+
+| モデル | 入力トークン | 入力の読み込み | 出力 | 合計（初回） |
+|---|---|---|---|---|
+| llama3:8b-instruct-q4_K_M | 291 | 11.4 tok/s | 3.6 tok/s（63トークン） | 42.9 秒 |
+| qwen2.5:7b-instruct-q4_K_M | 321 | 12.0 tok/s | 4.0 tok/s（70トークン） | 54.6 秒（うちモデル読み込み 10.2 秒） |
+
+  - 同一プロンプトの2回目はキャッシュで入力の読み込みがほぼ0秒になる（17〜19秒）。実際の文書は毎回異なるため、初回の値を実力値とする。
+  - `num_thread: 4` を指定しても変化なし（4 vCPU＝物理2コアのため）。既定のまま進める。
+  - 日本語は約0.75トークン/文字。OCR テキストを4,000文字入れると入力の読み込みだけで4分超になるため、P2-02 で入力と出力を削る。
+- 実機でのパイプライン確認（架空のスキャン風 PDF 3件：通知書・請求書・契約書）
+  - P1-01 の動作を実機で確認：3件とも `storage/QUARANTINE/` に保存され、`storage/APPROVED/` は空、ステータスは `AWAITING_APPROVAL`。
+  - 処理時間（OCR＋SLM）：通知書 106秒（初回の読み込みを含む可能性あり）、請求書 38秒、契約書 60秒。平均 約68秒。
+  - 文書種別・発行日・文書番号は3件とも正解（和暦の変換、文書末尾にある契約書の締結日を含む）。
+  - 差出人・宛先は、P2-02 の定義に照らすと6項目中1項目のみ正解（敬称付き、人名入り、宛先の部署名の欠落）。
+  - 確信度が3件とも 1.0 で、誤り（請求書の宛先で部署名が欠落）を反映できていない。P2-02 で改善する。
 
 > Phase 1 では簡易 UI を作らず、Swagger UI で動作を確認する（当初の計画からの変更）。Streamlit で簡易 UI を作ってから Phase 2 で Next.js に作り直すと二度手間になるためで、UI は Phase 2 で Next.js 一本に絞る。
 
@@ -146,13 +175,28 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 ### [ ] P2-01 ダミー文書セットと精度評価スクリプト（6h）
 - 自作の架空の公文書を20〜30件作る（4種別、和暦と西暦、スキャン風の画像を含む）。実在の公文書や個人情報は使わない。
+- 最初の3件は、P1-09 で使ったダミー文書（`dummy_01_notice.pdf`・`dummy_02_invoice.pdf`・`dummy_03_contract.pdf`）と `expected.json` をそのまま使う。正解は P2-02 の「差出人・宛先の定義」に従う。
 - `eval/expected.json` に正解を書き、`python -m eval.run` で項目別の正答率・振り分け結果・1件あたりの処理時間を CSV に出す。
+- パイプラインで OCR と SLM の所要時間を分けてログに出し、評価結果の CSV にも `ocr_sec`・`slm_sec`・`total_sec` の列として出す。
 - この数値はプレゼンに使う（例：「5項目の抽出精度 ○%、要確認への振り分け ○%」）。
 
-### [ ] P2-02 抽出精度の改善（6h）
-- Ollama の structured outputs（`format` に JSON Schema を渡す方式）を試し、リトライ率を比べる。
-- モデルを比べる：`llama3:8b-instruct-q4_K_M` と `qwen2.5:7b-instruct-q4_K_M`（日本語に強く、Apache 2.0）。精度と速度で採用モデルを決め、ドキュメントに根拠を残す。
-- `validation_service` の項目ごとの判定（OCR テキストに値が含まれるか）を `field_checks` として API で返す。2画面 UI で疑わしい項目を強調表示するのに使う。
+### [ ] P2-02 抽出精度と速度の改善（8h）
+- Ollama の structured outputs（`format` に JSON Schema を渡す方式）を試し、リトライ率を比べる。`document_type` は enum（申請書/通知書/契約書/請求書/その他）で縛る。
+- 【差出人・宛先の定義（2026-12-16 決定）】
+  - 差出人と宛先は「組織名と部署名まで」とし、役職・人名・敬称は含めない。宛先が「各自治会長」のように役職そのものの場合だけ、例外として役職を残す。
+  - 契約書は甲を差出人、乙を宛先とする。
+  - 敬称（様・御中・殿 など）の除去は、モデルの出力に頼らずコードの後処理で行う。プロンプトには定義と例を明記する。
+  - 例：通知書（差出人 みなと市総務部総務課／宛先 各自治会長）、請求書（株式会社ミナトデータサービス／みなと市総務部情報政策課）、契約書（みなと市／株式会社ミナトデータサービス）。
+- 【P1-09 の実測を受けて追加】CPU 構成での速度対策：
+  - OCR テキストは冒頭 `OCR_HEAD_CHARS`（既定600）と末尾 `OCR_TAIL_CHARS`（既定300）だけを SLM に渡す。公文書は文書番号・日付・宛先・差出人・件名が冒頭にまとまっているが、契約書は締結日と当事者が末尾にあるため、冒頭だけでは足りない（P1-09 で確認）。評価セットで精度が落ちないことを確認してから既定値を決める。
+  - プロンプトは「固定の指示文を先頭、文書テキストを末尾」の順にし、Ollama のプレフィックスキャッシュを効かせる。
+  - 文書番号（「第◯号」など）と発行日（和暦・西暦）は正規表現で抽出し、SLM には文書種別・差出人・宛先の3項目だけを出させる（出力時間を約半分に）。
+- 【確信度の改善（P1-09 で全件 1.0 になった問題への対応）】
+  - `validation_service` で項目ごとの判定 `field_checks` を作り、API で返す。判定内容は次の3つ：(a) 値が OCR テキストに含まれるか、(b) 値を含む OCR の行から敬称を除いた文字列が値より長くないか（途中で切れた疑い）、(c) 正規表現の抽出値と SLM の値が一致するか。
+  - `confidence_score` は `field_checks` の結果を反映して算出し、疑いのある項目があれば閾値未満になるように重み付けする。
+  - `field_checks` は2画面 UI で疑わしい項目を強調表示するのにも使う。
+  - 完了条件：評価セットで、誤りのある項目を含む文書のうち確信度が閾値未満になった割合を測り、結果を記録する。
+- モデルを比べる：`llama3:8b-instruct-q4_K_M` と `qwen2.5:7b-instruct-q4_K_M`（Apache 2.0）。初回の実測では速度・トークン数・精度ともほぼ同等だったため、評価セットの結果で決める。同程度ならライセンス面で Qwen を選ぶ。根拠をドキュメントに残す。
 
 ### [ ] P2-03 文書 API の拡張（6h）
 - `GET /{id}/file`：DB のパスを保存ルート配下か検証してから返す。`Content-Disposition: inline`（RFC 5987 の filename*）と `X-Content-Type-Options: nosniff` を付ける。閲覧は監査ログに残す。
@@ -212,9 +256,16 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `install.sh --offline` では `docker load` で読み込んでから起動する。
 - 検証：Azure VM の NSG でインターネットへの外向き通信をすべて拒否した状態でクリーンにインストールし、全機能が動くことを確認する。
 
-### [ ] P2-13 【手作業】GPU 検証スポット（1〜2日・6h）
-- GPU VM（`Standard_NC4as_T4_v3` など）を起動し、NVIDIA ドライバーと nvidia-container-toolkit を入れ、同じイメージで GPU が自動検出されることを確認する。精度評価スクリプトで処理時間を CPU と比べ、終わったらすぐ割り当てを解除する。
-- クォータが通らなかった場合：GPU デモはやめ、CPU 構成の実測値と「GPU ありの場合の想定」を資料で示す。手元に NVIDIA GPU 搭載 PC があれば、そこで代わりに検証する。
+### [ ] P2-13 【手作業】GPU 検証（WSL2・上限4h）
+- 2026-12-16 方針変更：Azure の GPU クォータが却下されたため、Azure GPU VM での検証はやめる。GPU を搭載した自宅の Windows デスクトップ上の WSL2 で検証し、Windows 環境はそのまま維持する。
+- 構成：Windows 側の NVIDIA ドライバー＋WSL2（Ubuntu）＋Docker Desktop（WSL2 バックエンド）。WSL2 の中に GPU ドライバーは入れない。
+- 確認項目：
+  - WSL2 内で `nvidia-smi` が動くこと。
+  - P2-10 の Compose と同じイメージで、`install.sh` が GPU を検出して `compose.gpu.yml` を重ねて起動すること（P2-11 の検証）。
+  - `/system/info` が GPU 利用ありを返すこと。
+  - 精度評価スクリプト（P2-01）で処理時間を測り、CPU 構成（Azure VM）と比べること。
+- 作業時間の上限は4時間。超えたら打ち切り、CPU 構成の実測値と「GPU ありの場合の想定」を資料で示す。その場合、P2-11 は「GPU 対応は未検証」と明記する。
+- WSL2 は検証環境であり、正式な対応環境（Ubuntu 22.04/24.04＋Docker）は変えない。資料には「GPU 搭載 Windows PC の WSL2 で実測」と環境を明記する。
 
 ---
 
@@ -226,6 +277,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 ### [ ] P3-02 導入手順書・動作要件・運用手順（6h）
 - `docs/install/`：最小構成と推奨構成、オンライン導入とオフライン導入、Azure 参照構成（VNet と Private Endpoint）、バックアップ（pg_dump と storage）、アップデート、トラブルシュート。
+- 動作要件の CPU 構成の処理時間は、P2-01 の評価セットの実測値で書く（NFR-05 の「1件あたり数十秒」は、実測に合わせて「約1分・非同期処理」などに修正する可能性が高い）。
 
 ### [ ] P3-03 API 仕様の整備（3h）
 - OpenAPI の説明・例・タグを整え、`docs/api/openapi.json` に書き出す。API トークンを使った連携サンプル（curl・Python）を付ける。
@@ -234,8 +286,11 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - 構成図（閉域の境界・コンテナ・データの流れ）、画面キャプチャ、技術選定の理由、精度評価の結果を載せる。
 
 ### [ ] P3-05 プレゼン資料（12h）
+- P1-09 の閉域確認（VNet 内は 10.0.2.x・200、外部は 403）の画面を「外に出さない」の根拠として使う。
+- 処理時間は CPU 構成（Azure VM）と GPU 構成（WSL2）の実測値を並べて示す（P2-13 が打ち切りの場合は GPU を想定値として明記）。
 ### [ ] P3-06 デモ動画（8h）
 - 2本作る：Azure 参照構成（Document Intelligence＋Private Endpoint）と、オンプレ構成（ローカル OCR・外向き通信を遮断した状態）。
+- P2-13 が成功した場合は、GPU 構成（WSL2）で処理が速く終わる場面を短く入れる。
 
 ### [ ] P3-07 デモシナリオとリハーサル（4h）
 
@@ -243,9 +298,9 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 ## Phase 4：発表直前〜当日（2月）
 
-- [ ] P4-01 1週間前：GPU VM（または CPU VM）で本番デモ環境を作り、ダミー文書を投入してリハーサルする。
+- [ ] P4-01 1週間前：CPU VM で本番デモ環境を作り、ダミー文書を投入してリハーサルする。CPU では1件約1分かかるため、デモ用の文書は事前に処理しておき、当日はアップロードから「処理中」表示までと、処理済み文書の確認・承認を見せる構成にする。
 - [ ] P4-02 会場のネットワークが使えない場合に備える：ノートPCでローカル OCR 構成をすべて動かし（外部通信なしで完結）、動画も用意する。
-- [ ] P4-03 当日の後片付け：GPU VM の割り当て解除、Azure のコストを確認する。
+- [ ] P4-03 当日の後片付け：Azure VM の停止と、Azure のコストの確認。
 
 ---
 
@@ -253,7 +308,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 1. P2-07 の API トークン（`/approved` はログインした承認者だけが使える形に縮小）
 2. P2-07 の PDF プロパティ書き込み
-3. P2-13 の GPU 検証（CPU の実測値と動画で代替）
+3. P2-13 の GPU 検証（CPU の実測値と想定値で代替。P2-11 は未検証と明記）
 4. P2-09 のローカル OCR を Tesseract に置き換える（YomiToku は見送り）
 5. P2-08 の監査ログ画面を一覧表示だけにする
 
