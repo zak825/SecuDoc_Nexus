@@ -90,6 +90,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `OCR_ENGINE`（`azure` / `local` / `fake`）で切り替える `get_ocr_engine()` を作る。`local` は Phase 2 まで `NotImplementedError` ではなく「未対応」という設定エラーを返す。
 - `OLLAMA_MODEL` の既定値を `llama3:8b-instruct-q4_K_M` に直す。`.env.example` も更新する。
 - 【P1-09 の実測を受けて追加】Ollama 呼び出しで `options.num_ctx` を必ず指定する（`OLLAMA_NUM_CTX`、既定4096）。指定しないと既定の文脈長を超えた入力が警告なしに切り捨てられる。あわせて `keep_alive` を設定値（`OLLAMA_KEEP_ALIVE`）で渡せるようにし、アイドル後の初回にモデル読み込み（実測約10秒）が発生しないようにする。`num_thread` は指定しない（実測で効果なし）。
+  - **追加分の完了：2026-12-16（実績 0.5h）。OLLAMA_NUM_CTX（既定4096、512〜131072）と OLLAMA_KEEP_ALIVE（既定30m）を追加し、リトライ時も含め毎回 Ollama に渡す。keep_alive は起動時に形式を検証し、整数だけの値（-1 など）は秒数として数値で送る（Ollama は文字列の "-1" を受け付けないため）。**
 
 ### [x] P1-04 Alembic 導入（2h）
 - **完了：2026-12-05（実績 1h）。初期マイグレーション 0001、起動時の upgrade head、SQLite の WAL・外部キー・busy_timeout を設定。Alembic 導入前の DB は不足列を補って 0001 を付けて引き継ぐ。モデルとマイグレーションの差分をテストで検知する。**

@@ -53,6 +53,18 @@ RETRY_INSTRUCTION = (
 )
 
 
+def keep_alive_value(value: str) -> int | str:
+    """OLLAMA_KEEP_ALIVE を Ollama に渡す形にする。
+
+    Ollama は文字列を時間表記として読むため、整数だけの値（"-1"・"600" など）は数値（秒）にして渡す。
+    """
+    text = value.strip()
+    try:
+        return int(text)
+    except ValueError:
+        return text
+
+
 class SLMService:
     """Ollama の /api/generate に問い合わせてメタデータをJSONで抽出する。"""
 
@@ -100,7 +112,9 @@ class SLMService:
             "prompt": prompt,
             "format": "json",
             "stream": False,
-            "options": {"temperature": temperature},
+            "keep_alive": keep_alive_value(settings.OLLAMA_KEEP_ALIVE),
+            # num_ctx は必ず指定する。num_thread は実測で効果がなかったため指定しない。
+            "options": {"temperature": temperature, "num_ctx": settings.OLLAMA_NUM_CTX},
         }
 
     async def _post(self, payload: dict[str, Any]) -> httpx.Response:

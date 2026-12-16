@@ -231,3 +231,60 @@ def test_default_ollama_model_is_quantized_llama3() -> None:
     from app.core.config import Settings
 
     assert Settings.model_fields["OLLAMA_MODEL"].default == "llama3:8b-instruct-q4_K_M"
+
+
+def test_payload_always_sets_num_ctx_and_keep_alive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # P1-09 の実測：num_ctx を指定しないと長い入力が警告なしに切り捨てられる。リトライ時も同じ値を送る。
+    monkeypatch.setattr(slm_service.settings, "OLLAMA_NUM_CTX", 8192)
+    monkeypatch.setattr(slm_service.settings, "OLLAMA_KEEP_ALIVE", "45m")
+
+    _, fake = run_extract(["not json", json.dumps(GOOD_OUTPUT, ensure_ascii=False)])
+
+    assert fake.call_count == 2
+    for payload in fake.payloads:
+        assert payload["options"]["num_ctx"] == 8192
+        assert payload["keep_alive"] == "45m"
+        assert "num_thread" not in payload["options"]
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"),
+    [("30m", "30m"), ("1h30m", "1h30m"), ("-1", -1), ("600", 600), (" 0 ", 0)],
+)
+def test_keep_alive_integer_strings_are_sent_as_seconds(setting: str, expected: object) -> None:
+    # Ollama は文字列を時間表記として読むため、"-1" のような整数は数値で渡す。
+    assert slm_service.keep_alive_value(setting) == expected
+
+
+def test_default_num_ctx_and_keep_alive() -> None:
+    from app.core.config import Settings
+
+    assert Settings.model_fields["OLLAMA_NUM_CTX"].default == 4096
+    assert Settings.model_fields["OLLAMA_KEEP_ALIVE"].default == "30m"
+
+
+@pytest.mark.parametrize("value", ["30m", "1h30m", "-1", "600", "-1m", "1.5h", "500ms"])
+def test_keep_alive_setting_accepts_ollama_formats(value: str) -> None:
+    from app.core.config import Settings
+
+    assert Settings(OLLAMA_KEEP_ALIVE=value, _env_file=None).OLLAMA_KEEP_ALIVE == value
+
+
+@pytest.mark.parametrize("value", ["", "forever", "30 minutes", "m30", "1d"])
+def test_keep_alive_setting_rejects_invalid_values(value: str) -> None:
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(OLLAMA_KEEP_ALIVE=value, _env_file=None)
+
+
+@pytest.mark.parametrize("value", [256, 200000])
+def test_num_ctx_setting_rejects_out_of_range(value: int) -> None:
+    from pydantic import ValidationError
+
+    from app.core.config import Settings
+
+    with pytest.raises(ValidationError):
+        Settings(OLLAMA_NUM_CTX=value, _env_file=None)

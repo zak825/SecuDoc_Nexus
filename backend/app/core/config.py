@@ -1,5 +1,11 @@
-from pydantic import Field
+import re
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+# Ollama の keep_alive に渡せる値：整数の秒数（-1 は無期限）か、Go の時間表記（例: 30m、1h30m、-1m）。
+_KEEP_ALIVE_PATTERN = re.compile(r"-?\d+|-?(?:\d+(?:\.\d+)?(?:h|m|s|ms))+")
 
 
 class Settings(BaseSettings):
@@ -28,6 +34,12 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "llama3:8b-instruct-q4_K_M"
     # 解析ワーカーの同時実行数（= Ollama への同時リクエスト数）。CPU 構成は 1 を推奨。
     OLLAMA_MAX_CONCURRENCY: int = Field(default=1, ge=1, le=4)
+    # Ollama の文脈長（トークン数）。毎回指定する。指定しないと Ollama の既定の文脈長を
+    # 超えた入力が警告なしに切り捨てられる。
+    OLLAMA_NUM_CTX: int = Field(default=4096, ge=512, le=131072)
+    # モデルをメモリに置いておく時間。"30m" のような時間表記か、秒数の整数（-1 は無期限）。
+    # アイドル後の初回にモデル読み込み（CPU 構成で約10秒）が発生しないよう、既定は長めにする。
+    OLLAMA_KEEP_ALIVE: str = "30m"
     # 1件あたりの解析時間の上限（秒）。超えたら FAILED にする。
     PROCESS_TIMEOUT_SEC: int = Field(default=300, ge=1)
 
@@ -35,6 +47,15 @@ class Settings(BaseSettings):
     CONFIDENCE_THRESHOLD: float = 0.85
 
     DATABASE_URL: str = "sqlite:///./storage/secudoc.db"
+
+    @field_validator("OLLAMA_KEEP_ALIVE")
+    @classmethod
+    def _check_keep_alive(cls, value: str) -> str:
+        """Ollama が受け付ける形式（"30m"・"1h30m" などの時間表記、または整数の秒数）か確認する。"""
+        text = value.strip()
+        if not _KEEP_ALIVE_PATTERN.fullmatch(text):
+            raise ValueError('OLLAMA_KEEP_ALIVE は "30m" のような時間表記か、秒数の整数で指定してください。')
+        return text
 
     # アップロード1件あたりのサイズ上限（MB）。既定 20MB。
     MAX_UPLOAD_MB: int = Field(default=20, ge=1)
