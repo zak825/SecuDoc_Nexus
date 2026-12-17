@@ -135,3 +135,93 @@ def test_non_dict_input_falls_back_to_review(service: ValidationService) -> None
 
     assert metadata.needs_review is True
     assert metadata.document_type is None
+
+
+# --- P2-02：項目ごとの判定（field_checks）と確信度 ---
+
+from app.services.rule_extractor import extract_rule_fields  # noqa: E402
+
+INVOICE_TEXT = (
+    "請求書\n請求番号：MDS-2026-1130\n請求日：2026年11月30日\n"
+    "みなと市\n総務部情報政策課　御中\n株式会社ミナトデータサービス\n"
+    "お支払期限　2026年12月25日"
+)
+INVOICE_SLM = {
+    "document_type": "請求書",
+    "sender": "株式会社ミナトデータサービス",
+    "recipient": "みなと市総務部情報政策課",
+}
+
+
+def evaluate_invoice(service: ValidationService, **overrides: object):  # type: ignore[no-untyped-def]
+    raw = {**INVOICE_SLM, **overrides}
+    return service.evaluate(raw, INVOICE_TEXT, rules=extract_rule_fields(INVOICE_TEXT), prefer_rules=True)
+
+
+def test_rules_fill_date_and_number_when_slm_outputs_three_fields(service: ValidationService) -> None:
+    outcome = evaluate_invoice(service)
+
+    assert outcome.metadata.issue_date == "2026-11-30"
+    assert outcome.metadata.document_number == "MDS-2026-1130"
+    assert outcome.metadata.confidence_score == 1.0
+    assert outcome.metadata.needs_review is False
+    assert not any(check.suspicious for check in outcome.field_checks.values())
+    assert set(outcome.field_checks) == {
+        "document_type", "issue_date", "document_number", "sender", "recipient"
+    }
+
+
+def test_truncated_recipient_is_suspicious_and_below_threshold(service: ValidationService) -> None:
+    """P1-09 の誤り（宛先の部署名の欠落）を確信度に反映する。"""
+    outcome = evaluate_invoice(service, recipient="みなと市")
+
+    check = outcome.field_checks["recipient"]
+    assert check.in_ocr is True
+    assert check.truncated is True
+    assert check.suspicious is True
+    assert outcome.metadata.confidence_score < 0.85
+    assert outcome.metadata.needs_review is True
+
+
+def test_honorific_and_person_name_are_removed_by_code(service: ValidationService) -> None:
+    outcome = evaluate_invoice(
+        service,
+        sender="株式会社ミナトデータサービス 代表取締役 浜田 花子",
+        recipient="みなと市 総務部情報政策課 御中",
+    )
+    assert outcome.metadata.sender == "株式会社ミナトデータサービス"
+    assert outcome.metadata.recipient == "みなと市総務部情報政策課"
+    assert outcome.metadata.needs_review is False
+
+
+def test_slm_value_disagreeing_with_rule_is_suspicious(service: ValidationService) -> None:
+    """full モード：SLM の文書番号・発行日が正規表現の値と食い違えば疑いあり。"""
+    raw = {**INVOICE_SLM, "issue_date": "2026-12-25", "document_number": "MDS-2026-1130"}
+    outcome = service.evaluate(raw, INVOICE_TEXT, rules=extract_rule_fields(INVOICE_TEXT))
+
+    assert outcome.metadata.issue_date == "2026-12-25"
+    assert outcome.field_checks["issue_date"].rule_match is False
+    assert outcome.field_checks["issue_date"].suspicious is True
+    assert outcome.field_checks["document_number"].rule_match is True
+    assert outcome.metadata.needs_review is True
+
+
+def test_unknown_document_type_is_suspicious(service: ValidationService) -> None:
+    outcome = evaluate_invoice(service, document_type="通知")
+
+    assert outcome.field_checks["document_type"].allowed_value is False
+    assert outcome.metadata.needs_review is True
+
+
+def test_missing_field_is_marked_missing_and_suspicious(service: ValidationService) -> None:
+    outcome = evaluate_invoice(service, sender=None)
+
+    check = outcome.field_checks["sender"]
+    assert check.missing is True and check.suspicious is True
+    assert check.in_ocr is None and check.truncated is None
+
+
+def test_without_ocr_text_checks_are_not_judged(service: ValidationService) -> None:
+    outcome = service.evaluate(dict(GOOD_RAW), "")
+    check = outcome.field_checks["sender"]
+    assert check.in_ocr is None and check.truncated is None and check.suspicious is False

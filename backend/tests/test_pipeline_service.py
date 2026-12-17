@@ -55,7 +55,7 @@ def test_sanitize_path_segment_removes_traversal_and_unsafe_chars() -> None:
 
 def test_standardized_filename_follows_rule() -> None:
     name = build_standardized_filename(approved_metadata(), "スキャン.PDF")
-    assert name == "2026-04-01_○○市長_通知書_市総第12号.pdf"
+    assert name == "2026-04-01_○○市_通知書_市総第12号.pdf"
 
 
 def test_standardized_filename_fills_unknown_for_missing_values() -> None:
@@ -99,7 +99,8 @@ def test_high_confidence_is_awaiting_approval_and_quarantined(storage: Path) -> 
 
 
 def test_low_confidence_is_needs_review(storage: Path) -> None:
-    raw = {**GOOD_RAW, "issue_date": None}
+    # 発行日は OCR テキストから正規表現で補えるため、SLM が補えない文書種別の欠損で確かめる。
+    raw = {**GOOD_RAW, "document_type": None}
     response = asyncio.run(process(make_pipeline(raw), FILE_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.NEEDS_REVIEW
@@ -236,14 +237,14 @@ def test_approve_moves_file_to_approved_with_standard_name(storage: Path) -> Non
         )
     )
 
-    expected = storage / "APPROVED" / "通知書" / "2026-04-01_○○市長_通知書_市総第12号.pdf"
+    expected = storage / "APPROVED" / "通知書" / "2026-04-01_○○市_通知書_市総第12号.pdf"
     assert Path(new_path) == expected
     assert expected.read_bytes() == FILE_BYTES
     assert not source.exists()
 
 
 def test_approve_does_not_overwrite_existing_file(storage: Path) -> None:
-    existing = storage / "APPROVED" / "通知書" / "2026-04-01_○○市長_通知書_市総第12号.pdf"
+    existing = storage / "APPROVED" / "通知書" / "2026-04-01_○○市_通知書_市総第12号.pdf"
     existing.parent.mkdir(parents=True)
     existing.write_bytes(b"old")
     pipeline, document_id, source = _process(storage)
@@ -254,7 +255,7 @@ def test_approve_does_not_overwrite_existing_file(storage: Path) -> None:
         )
     )
 
-    assert Path(new_path).name == "2026-04-01_○○市長_通知書_市総第12号_1.pdf"
+    assert Path(new_path).name == "2026-04-01_○○市_通知書_市総第12号_1.pdf"
     assert existing.read_bytes() == b"old"
 
 
@@ -306,3 +307,53 @@ def test_move_keeps_source_when_size_mismatch(
         pipeline_service._move_file_safely(source, destination)
     assert source.read_bytes() == FILE_BYTES
     assert not destination.exists()
+
+
+# --- P2-02：評価セット全体での振り分け ---
+
+from eval.dataset import DOCUMENTS  # noqa: E402
+from tests.fakes import FakeOcr as _TextOcr  # noqa: E402
+
+
+@pytest.mark.parametrize("spec", DOCUMENTS, ids=lambda spec: spec.filename)
+def test_correct_three_fields_give_all_five_and_awaiting_approval(spec) -> None:  # type: ignore[no-untyped-def]
+    """rules モードで SLM が3項目を正しく答えれば、5項目すべて正解・疑いなしで承認待ちになる。"""
+    answer = {"document_type": spec.document_type, "sender": spec.sender, "recipient": spec.recipient}
+    pipeline = DocumentPipelineService(
+        ocr_engine=_TextOcr(text=spec.plain_text()),
+        slm_service=FakeSlm(answer),
+        validation_service=ValidationService(confidence_threshold=0.85),
+    )
+    result = asyncio.run(pipeline.analyze_document(FILE_BYTES, "application/pdf", "12345678-e"))
+
+    assert result.metadata is not None
+    assert result.metadata.model_dump(include=set(spec.expected())) == spec.expected()
+    # 文書番号の無い申請書も、番号は任意項目のため確信度 0.9 で承認待ちになる（欠損は field_checks に出る）。
+    assert result.status == DocumentStatus.AWAITING_APPROVAL
+    assert result.field_checks is not None
+    assert [name for name, check in result.field_checks.items() if check.suspicious] == (
+        [] if spec.document_number else ["document_number"]
+    )
+    assert result.slm_attempts == 1
+
+
+def test_p1_09_style_errors_are_fixed_or_sent_to_review() -> None:
+    """P1-09 で起きた誤り：敬称・人名は後処理で直り、部署名の欠落は要確認に回る。"""
+    invoice = next(spec for spec in DOCUMENTS if spec.doc_id == "02")
+    answer = {
+        "document_type": "請求書",
+        "sender": "株式会社ミナトデータサービス 様",
+        "recipient": "みなと市",
+    }
+    pipeline = DocumentPipelineService(
+        ocr_engine=_TextOcr(text=invoice.plain_text()),
+        slm_service=FakeSlm(answer),
+        validation_service=ValidationService(confidence_threshold=0.85),
+    )
+    result = asyncio.run(pipeline.analyze_document(FILE_BYTES, "application/pdf", "12345678-f"))
+
+    assert result.metadata is not None
+    assert result.metadata.sender == "株式会社ミナトデータサービス"
+    assert result.status == DocumentStatus.NEEDS_REVIEW
+    assert result.field_checks is not None
+    assert result.field_checks["recipient"].truncated is True

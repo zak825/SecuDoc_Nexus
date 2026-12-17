@@ -81,6 +81,26 @@ class DocumentMetadata(BaseModel):
         return value
 
 
+class FieldCheck(BaseModel):
+    """抽出した1項目の自動判定。suspicious が True の項目は画面で強調し、人が確認する。
+
+    判定できない（値が無い・対象外）ものは None。
+    """
+
+    missing: bool = Field(..., description="値が取れていない")
+    in_ocr: Optional[bool] = Field(default=None, description="(a) 値が OCR テキストに含まれる")
+    truncated: Optional[bool] = Field(
+        default=None, description="(b) 値を含む行を整えると値より長い組織名・部署名になる（途中で切れた疑い）"
+    )
+    rule_match: Optional[bool] = Field(
+        default=None, description="(c) 正規表現で取り出した値と SLM の値が一致する"
+    )
+    allowed_value: Optional[bool] = Field(
+        default=None, description="文書種別が決められた5種のいずれか"
+    )
+    suspicious: bool = Field(..., description="いずれかの判定で疑いがある（欠損を含む）")
+
+
 class DocumentProcessResponse(BaseModel):
     """文書処理APIのレスポンス。"""
 
@@ -88,6 +108,9 @@ class DocumentProcessResponse(BaseModel):
     filename: str
     status: DocumentStatus
     metadata: Optional[DocumentMetadata] = None
+    field_checks: Optional[dict[str, FieldCheck]] = Field(
+        default=None, description="項目ごとの自動判定（AI 抽出時点のもの。解析前・OCR 失敗時は null）"
+    )
     destination_path: Optional[str] = None
     error_message: Optional[str] = None
     is_manually_corrected: bool = Field(

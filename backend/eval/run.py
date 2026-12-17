@@ -139,6 +139,12 @@ def build_row(case: EvalCase, result: AnalysisResult) -> EvalRow:
         name: (getattr(metadata, name) if metadata is not None else None) for name in FIELDS
     }
     timings = result.timings
+    extra: dict[str, str] = {
+        "slm_attempts": "" if result.slm_attempts is None else str(result.slm_attempts),
+        "suspicious_fields": " ".join(
+            name for name, check in (result.field_checks or {}).items() if check.suspicious
+        ),
+    }
     return EvalRow(
         case=case,
         status=result.status.value,
@@ -149,6 +155,7 @@ def build_row(case: EvalCase, result: AnalysisResult) -> EvalRow:
         slm_sec=timings.slm_sec if timings else None,
         total_sec=timings.total_sec if timings else None,
         error_message=result.error_message,
+        extra=extra,
     )
 
 
@@ -197,14 +204,19 @@ def _time_stats(values: list[float], prefix: str) -> dict[str, Optional[float]]:
     }
 
 
-def summarize(rows: Sequence[EvalRow]) -> dict[str, Optional[float]]:
+def summarize(
+    rows: Sequence[EvalRow], threshold: Optional[float] = None
+) -> dict[str, Optional[float]]:
     """項目別の正答率・振り分け結果・処理時間をまとめる。
 
     - accuracy_<項目>: その項目の正答率（FAILED の文書は不正解として数える）。
     - review_rate: 人の確認（NEEDS_REVIEW・FAILED）に回った割合。
     - error_docs_sent_to_review: 誤りを含む文書のうち、人の確認に回った割合（高いほど安全）。
     - correct_docs_sent_to_review: 全項目が正しい文書のうち、人の確認に回った割合（低いほど手間が少ない）。
+    - error_docs_below_threshold: 誤りを含む文書のうち、確信度が閾値未満になった割合（P2-02 の完了条件）。
+    - slm_retry_rate: SLM に2回以上問い合わせた（リトライした）文書の割合。
     """
+    limit = settings.CONFIDENCE_THRESHOLD if threshold is None else threshold
     total = len(rows)
     summary: dict[str, Optional[float]] = {"documents": float(total)}
     for name in FIELDS:
@@ -229,6 +241,12 @@ def summarize(rows: Sequence[EvalRow]) -> dict[str, Optional[float]]:
     summary["correct_docs_sent_to_review"] = _rate(
         sum(row.sent_to_review for row in correct_rows), len(correct_rows)
     )
+    summary["error_docs_below_threshold"] = _rate(
+        sum(row.confidence is None or row.confidence < limit for row in error_rows),
+        len(error_rows),
+    )
+    attempts = [int(row.extra["slm_attempts"]) for row in rows if row.extra.get("slm_attempts")]
+    summary["slm_retry_rate"] = _rate(sum(count > 1 for count in attempts), len(attempts))
 
     for prefix, values in (
         ("ocr_sec", [row.ocr_sec for row in rows if row.ocr_sec is not None]),
@@ -317,6 +335,10 @@ def run_meta(ocr_mode: str, label: str) -> dict[str, str]:
         "ocr_mode": ocr_mode,
         "ocr_engine": settings.OCR_ENGINE if ocr_mode == "engine" else "text（全文テキスト）",
         "ollama_model": settings.OLLAMA_MODEL,
+        "output_format": settings.OLLAMA_OUTPUT_FORMAT,
+        "slm_fields_mode": settings.SLM_FIELDS_MODE,
+        "ocr_head_chars": str(settings.OCR_HEAD_CHARS),
+        "ocr_tail_chars": str(settings.OCR_TAIL_CHARS),
         "confidence_threshold": str(settings.CONFIDENCE_THRESHOLD),
     }
 
@@ -343,11 +365,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--only", nargs="+", help="評価するファイル名（expected.json のキー）")
     parser.add_argument("--model", help="OLLAMA_MODEL を一時的に上書きする（モデル比較用）")
     parser.add_argument("--label", default="", help="出力ファイル名に付けるラベル")
+    parser.add_argument(
+        "--output-format", choices=("schema", "json"), help="OLLAMA_OUTPUT_FORMAT を一時的に上書きする"
+    )
+    parser.add_argument(
+        "--fields-mode", choices=("rules", "full"), help="SLM_FIELDS_MODE を一時的に上書きする"
+    )
+    parser.add_argument("--head-chars", type=int, help="OCR_HEAD_CHARS を一時的に上書きする")
+    parser.add_argument("--tail-chars", type=int, help="OCR_TAIL_CHARS を一時的に上書きする")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.model:
         settings.OLLAMA_MODEL = args.model
+    if args.output_format:
+        settings.OLLAMA_OUTPUT_FORMAT = args.output_format
+    if args.fields_mode:
+        settings.SLM_FIELDS_MODE = args.fields_mode
+    if args.head_chars is not None:
+        settings.OCR_HEAD_CHARS = args.head_chars
+    if args.tail_chars is not None:
+        settings.OCR_TAIL_CHARS = args.tail_chars
     label = args.label or settings.OLLAMA_MODEL.replace(":", "-").replace("/", "-")
 
     cases = load_cases(args.expected, args.only)

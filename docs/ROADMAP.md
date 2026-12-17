@@ -183,6 +183,10 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - この数値はプレゼンに使う（例：「5項目の抽出精度 ○%、要確認への振り分け ○%」）。
 
 ### [ ] P2-02 抽出精度と速度の改善（8h）
+- **実装完了・実機計測待ち（2026-12-17、実績 約2h）。** structured outputs（`OLLAMA_OUTPUT_FORMAT=schema`、文書種別は enum）と JSON モードの切り替え、冒頭600＋末尾300文字のトリミング、固定の指示文を先頭・文書テキストを末尾にしたプロンプト、正規表現による発行日・文書番号の抽出（`SLM_FIELDS_MODE=rules` で SLM は3項目だけ）、敬称・役職・人名を除く後処理、`field_checks`（a・b・c と文書種別の妥当性）と確信度への反映（疑い1項目につき −0.2）、Alembic 0004（`documents.field_checks`）を実装。評価セットの全文テキストでは、正規表現が25件すべての発行日・文書番号を正しく取り、P1-09 の誤り（部署名の欠落）は「切れた疑い」として要確認に回ることをテストで確認した。
+- 残り（Azure VM で実施）：`eval/README.md` の手順でリトライ率（schema と json）、`OCR_HEAD_CHARS`/`OCR_TAIL_CHARS` の妥当性、llama3 と qwen2.5 の比較、`error_docs_below_threshold` を計測し、結果とモデル選定の根拠を docs に残す。ローカル PC に Ollama が無いため未計測。
+- 仕様の読み替え（要確認）：判定 (c)「正規表現の値と SLM の値の一致」は、SLM が3項目だけを出す既定の rules モードでは比べる値が無いため判定しない（null）。5項目を出させる `SLM_FIELDS_MODE=full` のときだけ判定する。
+- プロンプトの例は、評価の正解が漏れないよう ROADMAP の例（みなと市など）ではなく別の架空の組織名にした。
 - Ollama の structured outputs（`format` に JSON Schema を渡す方式）を試し、リトライ率を比べる。`document_type` は enum（申請書/通知書/契約書/請求書/その他）で縛る。
 - 【差出人・宛先の定義（2026-12-16 決定）】
   - 差出人と宛先は「組織名と部署名まで」とし、役職・人名・敬称は含めない。宛先が「各自治会長」のように役職そのものの場合だけ、例外として役職を残す。

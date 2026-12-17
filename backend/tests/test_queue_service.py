@@ -113,11 +113,14 @@ def test_worker_processes_pending_to_awaiting_approval(session_factory: sessionm
     assert record.ai_extracted is not None
     assert record.ai_extracted["document_type"] == "通知書"
     assert record.error_message is None
+    # 項目ごとの自動判定（P2-02）も保存する。
+    assert record.field_checks is not None
+    assert record.field_checks["sender"]["suspicious"] is False
 
 
 def test_low_confidence_becomes_needs_review(session_factory: sessionmaker[Session]) -> None:
     document_id = add_pending(session_factory)
-    queue = make_queue(session_factory, lambda: make_pipeline({**GOOD_RAW, "issue_date": None}))
+    queue = make_queue(session_factory, lambda: make_pipeline({**GOOD_RAW, "document_type": None}))
     queue.enqueue(document_id)
     asyncio.run(queue.drain())
     assert get_record(session_factory, document_id).status == "NEEDS_REVIEW"

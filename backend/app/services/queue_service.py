@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.audit_log import AuditAction
-from app.models.document import DocumentRecord, snapshot_metadata
+from app.models.document import DocumentRecord, snapshot_field_checks, snapshot_metadata
 from app.schemas.document import DocumentStatus
 from app.services.audit_service import record_audit
 from app.services.pipeline_service import (
@@ -185,6 +185,7 @@ class DocumentQueue:
                 confidence_score=metadata.confidence_score,
                 needs_review=metadata.needs_review,
                 ai_extracted=snapshot_metadata(metadata),
+                field_checks=snapshot_field_checks(result.field_checks),
             )
         with self._session_factory() as db:
             updated = db.execute(
@@ -207,6 +208,12 @@ class DocumentQueue:
                 detail={
                     "status": result.status.value,
                     "ai_extracted": values.get("ai_extracted"),
+                    "suspicious_fields": sorted(
+                        name
+                        for name, check in (result.field_checks or {}).items()
+                        if check.suspicious
+                    ),
+                    "slm_attempts": result.slm_attempts,
                 },
             )
             db.commit()

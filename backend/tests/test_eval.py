@@ -148,6 +148,10 @@ def test_evaluate_and_summarize_counts_accuracy_routing_and_time() -> None:
         assert row.ocr_sec is not None and row.slm_sec is not None and row.total_sec is not None
         assert row.total_sec >= row.ocr_sec
     assert summary["total_sec_mean"] is not None
+    # P2-02 の指標：誤りのある文書のうち確信度が閾値未満になった割合と、SLM のリトライ率。
+    assert summary["error_docs_below_threshold"] == 1.0
+    assert summary["slm_retry_rate"] == 0.0
+    assert rows[1].extra["suspicious_fields"] == "recipient"
 
 
 def test_failed_ocr_counts_as_incorrect_and_review() -> None:

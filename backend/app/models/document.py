@@ -9,6 +9,7 @@ from app.schemas.document import (
     DocumentMetadata,
     DocumentProcessResponse,
     DocumentStatus,
+    FieldCheck,
 )
 
 
@@ -64,6 +65,8 @@ class DocumentRecord(Base):
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # AI 抽出時点のメタデータ（5項目と確信度）のスナップショット。承認時の修正判定に使う。
     ai_extracted: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    # AI 抽出時点の項目ごとの自動判定（P2-02）。画面で疑わしい項目を強調するのに使う。
+    field_checks: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
@@ -98,13 +101,15 @@ class DocumentRecord(Base):
         status: DocumentStatus,
         metadata: Optional[DocumentMetadata],
         error_message: Optional[str],
+        field_checks: Optional[dict[str, FieldCheck]] = None,
     ) -> None:
-        """解析結果を反映する。メタデータがあれば AI 抽出値のスナップショットも残す。"""
+        """解析結果を反映する。メタデータがあれば AI 抽出値のスナップショットと自動判定も残す。"""
         self.status = status.value
         self.error_message = error_message
         if metadata is not None:
             self.apply_metadata(metadata)
             self.ai_extracted = snapshot_metadata(metadata)
+            self.field_checks = snapshot_field_checks(field_checks)
 
     def apply_metadata(self, metadata: DocumentMetadata) -> None:
         """メタデータの各項目をレコードへ反映する。"""
@@ -171,6 +176,16 @@ class DocumentRecord(Base):
             needs_review=self.needs_review,
         )
 
+    def to_field_checks(self) -> Optional[dict[str, FieldCheck]]:
+        """保存した自動判定を FieldCheck に戻す。無ければ（解析前・P2-02 より前の文書）None。"""
+        if not self.field_checks:
+            return None
+        return {
+            name: FieldCheck.model_validate(value)
+            for name, value in self.field_checks.items()
+            if isinstance(value, dict)
+        }
+
     def to_response(self) -> DocumentProcessResponse:
         """API レスポンスへ変換する。"""
         return DocumentProcessResponse(
@@ -178,6 +193,7 @@ class DocumentRecord(Base):
             filename=self.filename,
             status=DocumentStatus(self.status),
             metadata=self.to_metadata(),
+            field_checks=self.to_field_checks(),
             destination_path=self.destination_path,
             error_message=self.error_message,
             is_manually_corrected=self.is_manually_corrected,
@@ -192,3 +208,12 @@ def snapshot_metadata(metadata: DocumentMetadata) -> dict[str, Any]:
     snapshot: dict[str, Any] = {field: getattr(metadata, field) for field in EXTRACTED_FIELDS}
     snapshot["confidence_score"] = metadata.confidence_score
     return snapshot
+
+
+def snapshot_field_checks(
+    field_checks: Optional[dict[str, FieldCheck]],
+) -> Optional[dict[str, Any]]:
+    """自動判定を JSON に保存できる辞書にする。"""
+    if field_checks is None:
+        return None
+    return {name: check.model_dump() for name, check in field_checks.items()}

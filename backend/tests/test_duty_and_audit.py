@@ -192,7 +192,7 @@ def test_manual_correction_compares_with_ai_snapshot(
     document_id = upload_as(client)["document_id"]
     with session_factory() as db:
         record = db.get(DocumentRecord, document_id)
-        assert record.ai_extracted["sender"] == "○○市長"
+        assert record.ai_extracted["sender"] == "○○市"
         record.sender = "下書きで変えた値"
         db.commit()
 
@@ -205,7 +205,7 @@ def test_correction_is_recorded_with_before_and_after(
     client: TestClient, session_factory: sessionmaker[Session]
 ) -> None:
     document_id = upload_as(client)["document_id"]
-    assert approve_as(client, document_id, recipient="△△株式会社") == 200
+    assert approve_as(client, document_id, recipient="△△株式会社総務部") == 200
 
     with session_factory() as db:
         record = db.get(DocumentRecord, document_id)
@@ -216,7 +216,7 @@ def test_correction_is_recorded_with_before_and_after(
             )
         ).one()
         assert approved.detail["corrections"] == {
-            "recipient": {"before": "△△株式会社 代表取締役", "after": "△△株式会社"}
+            "recipient": {"before": "△△株式会社", "after": "△△株式会社総務部"}
         }
         assert approved.detail["is_manually_corrected"] is True
         assert approved.detail["destination_path"] == record.destination_path

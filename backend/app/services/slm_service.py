@@ -1,5 +1,6 @@
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import httpx
@@ -8,24 +9,88 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """あなたは日本の行政文書を解析する情報抽出エンジンです。
-与えられたOCRテキストから、以下の5項目を抽出してください。
+DOCUMENT_TYPES = ("申請書", "通知書", "契約書", "請求書", "その他")
 
-- document_type: 文書種別。「申請書」「通知書」「契約書」「請求書」「その他」のいずれか。
-- issue_date: 発行年月日。必ず YYYY-MM-DD 形式（西暦）に変換する。和暦（令和・平成など）は西暦に換算する。
-- document_number: 文書番号・発信番号（例: 「市総第123号」）。
-- sender: 差出人（発信者・発信機関）。
-- recipient: 宛先（受信者・受信機関）。
-
-厳守事項:
-1. 出力は純粋なJSONオブジェクトのみ。説明文、前置き、Markdownのコードブロックは一切含めない。
-2. キーは上記5つだけを使い、すべてのキーを必ず含める。
-3. テキスト中に存在しない情報は推測せず null にする。捏造は禁止。
-4. 値はOCRテキストに書かれている表記を可能な限りそのまま使う（issue_dateのみ形式変換する）。
-
-出力例:
-{"document_type": "通知書", "issue_date": "2026-04-01", "document_number": "市総第12号", "sender": "○○市長", "recipient": "△△株式会社 代表取締役"}
+# 固定の指示文（system）。文書ごとに変わる OCR テキストはプロンプトの末尾に置き、
+# Ollama のプレフィックスキャッシュが効くようにする。
+_FIELD_DESCRIPTIONS = {
+    "document_type": "- document_type: 文書種別。「申請書」「通知書」「契約書」「請求書」「その他」のいずれか1つ。",
+    "issue_date": "- issue_date: 発行年月日。必ず YYYY-MM-DD 形式（西暦）。和暦（令和・平成など）は西暦に換算する。",
+    "document_number": "- document_number: 文書番号・発信番号（例: 「う環第45号」）。",
+    "sender": "- sender: 差出人。",
+    "recipient": "- recipient: 宛先。",
+}
+_PARTY_RULES = """差出人・宛先の決まり:
+1. 組織名と部署名までを書く。役職（市長・課長・代表取締役など）、人名、敬称（様・御中・殿）は書かない。
+2. 宛先が「各地区委員長」のように役職そのものの場合だけ、役職を残す。
+3. 契約書は甲を差出人、乙を宛先とする。
+例:
+- 「うみべ市環境部環境課長　山田 一郎」→ "うみべ市環境部環境課"
+- 「株式会社サンプル商事　代表取締役　佐藤 花子　様」→ "株式会社サンプル商事"
+- 「うみべ市長　山田 太郎　様」→ "うみべ市"
+- 「各地区委員長　様」→ "各地区委員長"
 """
+_RULES = """厳守事項:
+1. 出力は純粋なJSONオブジェクトのみ。説明文、前置き、Markdownのコードブロックは一切含めない。
+2. キーは上記の項目だけを使い、すべてのキーを必ず含める。
+3. テキスト中に存在しない情報は推測せず null にする。捏造は禁止。
+4. 値はOCRテキストの表記をできるだけそのまま使う（{exceptions}を除く）。
+"""
+
+# SLM_FIELDS_MODE ごとに SLM に出させる項目。
+FIELDS_BY_MODE: dict[str, tuple[str, ...]] = {
+    "rules": ("document_type", "sender", "recipient"),
+    "full": ("document_type", "issue_date", "document_number", "sender", "recipient"),
+}
+# リトライの判断に使う必須項目（すべて欠けていたら再試行する）。
+REQUIRED_BY_MODE: dict[str, tuple[str, ...]] = {
+    "rules": ("document_type",),
+    "full": ("document_type", "issue_date"),
+}
+
+
+def build_system_prompt(fields: tuple[str, ...]) -> str:
+    """抽出する項目に合わせた固定の指示文を組み立てる。"""
+    example = {
+        "document_type": "通知書",
+        "issue_date": "2026-04-01",
+        "document_number": "う環第45号",
+        "sender": "うみべ市環境部環境課",
+        "recipient": "各地区委員長",
+    }
+    example_json = json.dumps({name: example[name] for name in fields}, ensure_ascii=False)
+    return (
+        "あなたは日本の公文書を解析する情報抽出エンジンです。\n"
+        "与えられたOCRテキストから、以下の項目を抽出してください。\n\n"
+        + "\n".join(_FIELD_DESCRIPTIONS[name] for name in fields)
+        + "\n\n"
+        + _PARTY_RULES
+        + "\n"
+        + _RULES.format(
+            exceptions=(
+                "issue_date の形式変換と、差出人・宛先の決まり"
+                if "issue_date" in fields
+                else "差出人・宛先の決まり"
+            )
+        )
+        + f"\n出力例:\n{example_json}\n"
+    )
+
+
+def build_output_schema(fields: tuple[str, ...]) -> dict[str, Any]:
+    """Ollama の structured outputs に渡す JSON Schema。文書種別は enum で縛る。"""
+    nullable_string: dict[str, Any] = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+    properties: dict[str, Any] = {}
+    for name in fields:
+        if name == "document_type":
+            properties[name] = {"type": "string", "enum": list(DOCUMENT_TYPES)}
+        else:
+            properties[name] = dict(nullable_string)
+    return {"type": "object", "properties": properties, "required": list(fields)}
+
+
+# 互換のため、5項目すべてを出させるときの指示文を定数でも持っておく。
+SYSTEM_PROMPT = build_system_prompt(FIELDS_BY_MODE["full"])
 
 EXPECTED_KEYS = (
     "document_type",
@@ -34,23 +99,44 @@ EXPECTED_KEYS = (
     "sender",
     "recipient",
 )
-REQUIRED_KEYS = ("document_type", "issue_date")
+REQUIRED_KEYS = REQUIRED_BY_MODE["full"]
 
-# CPU推論時のタイムアウト防止のため、SLMに渡すOCRテキストは先頭から一定文字数に切り詰める。
-MAX_OCR_CHARS = 4000
 # NFR-02: 抽出失敗時は自動で1回だけリトライする（最大2回試行）。
 MAX_ATTEMPTS = 2
 # 1回目は決定的に出力させる。
 FIRST_ATTEMPT_TEMPERATURE = 0.0
 # 再試行時は同一出力の繰り返しを避けるため、わずかに温度を上げる。
 RETRY_TEMPERATURE = 0.2
-# 再試行時にプロンプト末尾へ付け足す補足指示。
+# 再試行時に OCR テキストの直前へ差し込む補足指示。
 RETRY_INSTRUCTION = (
-    "\n\n注意: 前回の出力はJSONとして不正、または必須項目が欠けていました。"
-    "document_type, issue_date, document_number, sender, recipient の5つのキーを"
-    "すべて含むJSONオブジェクトだけを出力してください。説明文やコードブロックは禁止です。"
-    "document_type と issue_date はOCRテキストを再確認して可能な限り埋めてください。"
+    "注意: 前回の出力はJSONとして不正、または必須項目が欠けていました。"
+    "指定したキーをすべて含むJSONオブジェクトだけを出力してください。説明文やコードブロックは禁止です。"
+    "document_type はOCRテキストを再確認して必ず埋めてください。\n\n"
 )
+# 冒頭と末尾の間を省いたことを SLM に伝える目印。
+OMISSION_MARKER = "\n（中略）\n"
+PROMPT_LEAD = "次のOCRテキストからメタデータを抽出し、JSONのみを出力してください。\n\n"
+
+
+@dataclass(frozen=True)
+class SlmExtraction:
+    """SLM の抽出結果と、Ollama に問い合わせた回数（リトライ率の計測用）。"""
+
+    fields: dict[str, Optional[str]]
+    attempts: int
+
+
+def trim_ocr_text(ocr_text: str, head_chars: int, tail_chars: int) -> str:
+    """OCR テキストを冒頭 head_chars 文字と末尾 tail_chars 文字に切り詰める。
+
+    合計以下の長さなら全文を返す。間を省いたときは「（中略）」を挟む。
+    """
+    if len(ocr_text) <= head_chars + tail_chars:
+        return ocr_text
+    head = ocr_text[:head_chars]
+    if tail_chars <= 0:
+        return head
+    return head + OMISSION_MARKER + ocr_text[-tail_chars:]
 
 
 def keep_alive_value(value: str) -> int | str:
@@ -81,36 +167,48 @@ class SLMService:
         return f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate"
 
     @staticmethod
+    def _fields() -> tuple[str, ...]:
+        """SLM_FIELDS_MODE に応じて SLM に出させる項目を返す。"""
+        return FIELDS_BY_MODE[settings.SLM_FIELDS_MODE]
+
+    @staticmethod
     def _trim_ocr_text(ocr_text: str) -> str:
-        if len(ocr_text) <= MAX_OCR_CHARS:
-            return ocr_text
-        logger.info(
-            "OCRテキストが %d 文字のため先頭 %d 文字に切り詰めます。",
-            len(ocr_text),
-            MAX_OCR_CHARS,
-        )
-        return ocr_text[:MAX_OCR_CHARS]
+        """OCR_HEAD_CHARS・OCR_TAIL_CHARS に従って冒頭と末尾だけを残す。"""
+        head, tail = settings.OCR_HEAD_CHARS, settings.OCR_TAIL_CHARS
+        trimmed = trim_ocr_text(ocr_text, head, tail)
+        if trimmed is not ocr_text:
+            logger.info(
+                "OCRテキストが %d 文字のため冒頭 %d 文字と末尾 %d 文字に切り詰めます。",
+                len(ocr_text),
+                head,
+                tail,
+            )
+        return trimmed
 
     def _build_payload(self, ocr_text: str, is_retry: bool = False) -> dict[str, Any]:
         """Ollama /api/generate へ送るペイロードを組み立てる。
 
-        is_retry が True のときは補足指示を付け、温度を RETRY_TEMPERATURE に上げる。
+        固定の指示文を先頭（system と PROMPT_LEAD）、文書テキストを末尾に置く。
+        is_retry が True のときは補足指示を OCR テキストの直前に差し込み、温度を RETRY_TEMPERATURE に上げる。
         """
+        fields = self._fields()
         ocr_text = self._trim_ocr_text(ocr_text)
         prompt = (
-            "次のOCRテキストからメタデータを抽出し、JSONのみを出力してください。\n\n"
-            "=== OCRテキスト開始 ===\n"
-            f"{ocr_text}\n"
-            "=== OCRテキスト終了 ==="
+            PROMPT_LEAD
+            + (RETRY_INSTRUCTION if is_retry else "")
+            + "=== OCRテキスト開始 ===\n"
+            + f"{ocr_text}\n"
+            + "=== OCRテキスト終了 ==="
         )
-        if is_retry:
-            prompt += RETRY_INSTRUCTION
         temperature = RETRY_TEMPERATURE if is_retry else FIRST_ATTEMPT_TEMPERATURE
+        output_format: str | dict[str, Any] = (
+            build_output_schema(fields) if settings.OLLAMA_OUTPUT_FORMAT == "schema" else "json"
+        )
         return {
             "model": settings.OLLAMA_MODEL,
-            "system": SYSTEM_PROMPT,
+            "system": build_system_prompt(fields),
             "prompt": prompt,
-            "format": "json",
+            "format": output_format,
             "stream": False,
             "keep_alive": keep_alive_value(settings.OLLAMA_KEEP_ALIVE),
             # num_ctx は必ず指定する。num_thread は実測で効果がなかったため指定しない。
@@ -177,10 +275,14 @@ class SLMService:
 
     @staticmethod
     def _is_insufficient(result: dict[str, Optional[str]]) -> bool:
-        """空辞書、または必須項目（document_type, issue_date）がいずれも None なら不十分。"""
+        """空辞書、または必須項目（SLM_FIELDS_MODE ごとに決まる）がいずれも None なら不十分。
+
+        rules では document_type、full では document_type と issue_date が必須項目。
+        """
         if not result:
             return True
-        return all(result.get(key) is None for key in REQUIRED_KEYS)
+        required = REQUIRED_BY_MODE[settings.SLM_FIELDS_MODE]
+        return all(result.get(key) is None for key in required)
 
     async def _request_once(self, payload: dict[str, Any]) -> dict[str, Optional[str]]:
         """Ollama に1回問い合わせ、正規化済み辞書を返す。失敗時は空辞書。"""
@@ -216,15 +318,19 @@ class SLMService:
         return self._normalize(parsed)
 
     async def extract_metadata(self, ocr_text: str) -> dict:
-        """OCRテキストからメタデータ辞書を抽出する。
+        """OCRテキストからメタデータ辞書を抽出する（extract の結果のうち項目だけを返す）。"""
+        return (await self.extract(ocr_text)).fields
+
+    async def extract(self, ocr_text: str) -> SlmExtraction:
+        """OCRテキストからメタデータを抽出し、問い合わせ回数と一緒に返す。
 
         1回目の結果が空辞書、または必須項目がいずれも取れていない場合は
         自動で1回だけリトライする（最大 MAX_ATTEMPTS 回）。それでも駄目なら
-        得られた中で最も情報量の多い結果（無ければ空辞書）を返す。
+        得られた中で最も情報量の多い結果（無ければ空辞書）を返す。例外は送出しない。
         """
         if not ocr_text or not ocr_text.strip():
             logger.warning("OCRテキストが空のためSLM解析をスキップします。")
-            return {}
+            return SlmExtraction(fields={}, attempts=0)
 
         best_result: dict[str, Optional[str]] = {}
 
@@ -239,7 +345,7 @@ class SLMService:
                     MAX_ATTEMPTS,
                     {k: (v is not None) for k, v in result.items()},
                 )
-                return result
+                return SlmExtraction(fields=result, attempts=attempt)
 
             if self._count_filled(result) > self._count_filled(best_result):
                 best_result = result
@@ -257,7 +363,7 @@ class SLMService:
             MAX_ATTEMPTS,
             {k: (v is not None) for k, v in best_result.items()},
         )
-        return best_result
+        return SlmExtraction(fields=best_result, attempts=MAX_ATTEMPTS)
 
     @staticmethod
     def _count_filled(result: dict[str, Optional[str]]) -> int:

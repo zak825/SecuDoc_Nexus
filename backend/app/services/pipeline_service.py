@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Optional
 
 from app.core.config import settings
-from app.schemas.document import DocumentMetadata, DocumentStatus
+from app.schemas.document import DocumentMetadata, DocumentStatus, FieldCheck
 from app.services.ocr_service import OcrEngine, get_ocr_engine
+from app.services.rule_extractor import extract_rule_fields
 from app.services.slm_service import SLMService
 from app.services.validation_service import ValidationService
 
@@ -175,6 +176,10 @@ class AnalysisResult:
     error_message: Optional[str]
     # 段階ごとの所要時間。解析に入る前に失敗した場合（ファイル欠落・時間切れ）は None。
     timings: Optional[StageTimings] = None
+    # 項目ごとの自動判定（P2-02）。SLM まで進まなかった場合は None。
+    field_checks: Optional[dict[str, FieldCheck]] = None
+    # Ollama に問い合わせた回数（リトライ率の計測用）。SLM まで進まなかった場合は None。
+    slm_attempts: Optional[int] = None
 
 
 async def save_to_quarantine(file_bytes: bytes, filename: str, document_id: str) -> str:
@@ -245,11 +250,21 @@ class DocumentPipelineService:
         if not ocr_text.strip():
             logger.warning("OCRテキストが空でした: id=%s", document_id)
 
-        raw_metadata = await self.slm_service.extract_metadata(ocr_text)
+        rules = extract_rule_fields(ocr_text)
+        extraction = await self.slm_service.extract(ocr_text)
+        raw_metadata = extraction.fields
         slm_sec = time.perf_counter() - ocr_done
-        logger.info("SLM完了: id=%s slm_sec=%.2f", document_id, slm_sec)
+        logger.info(
+            "SLM完了: id=%s slm_sec=%.2f attempts=%d", document_id, slm_sec, extraction.attempts
+        )
 
-        metadata = self.validation_service.validate_and_score(raw_metadata, ocr_text)
+        outcome = self.validation_service.evaluate(
+            raw_metadata,
+            ocr_text,
+            rules=rules,
+            prefer_rules=settings.SLM_FIELDS_MODE == "rules",
+        )
+        metadata = outcome.metadata
         status = (
             DocumentStatus.NEEDS_REVIEW
             if metadata.needs_review
@@ -272,6 +287,8 @@ class DocumentPipelineService:
             metadata=metadata,
             error_message=None if raw_metadata else SLM_EMPTY_MESSAGE,
             timings=timings,
+            field_checks=outcome.field_checks,
+            slm_attempts=extraction.attempts,
         )
 
     async def approve_and_move_document(

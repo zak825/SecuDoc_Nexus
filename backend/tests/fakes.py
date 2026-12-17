@@ -10,14 +10,16 @@ from pypdf import PdfWriter
 from app.schemas.document import DocumentMetadata, DocumentStatus
 from app.services.ocr_service import OcrEngine
 from app.services.pipeline_service import DocumentPipelineService, save_to_quarantine
+from app.services.slm_service import SlmExtraction
 
 OCR_TEXT = "市総第12号\n令和8年4月1日\n△△株式会社 代表取締役 様\n○○市長\n通知書"
 GOOD_RAW = {
     "document_type": "通知書",
     "issue_date": "2026-04-01",
     "document_number": "市総第12号",
-    "sender": "○○市長",
-    "recipient": "△△株式会社 代表取締役",
+    # 差出人・宛先は P2-02 の定義（組織名と部署名まで。役職・人名・敬称は含めない）に合わせた値。
+    "sender": "○○市",
+    "recipient": "△△株式会社",
 }
 
 
@@ -63,6 +65,10 @@ class FakeSlm:
     async def extract_metadata(self, ocr_text: str) -> dict:
         """固定のメタデータ辞書を返す。"""
         return dict(self._result)
+
+    async def extract(self, ocr_text: str) -> SlmExtraction:
+        """extract_metadata の結果を、問い合わせ1回分の抽出結果として返す。"""
+        return SlmExtraction(fields=await self.extract_metadata(ocr_text), attempts=1)
 
 
 @dataclass

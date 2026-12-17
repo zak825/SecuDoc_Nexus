@@ -1,13 +1,19 @@
 import logging
 import re
 import unicodedata
+from dataclasses import dataclass
 from datetime import date
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from pydantic import ValidationError
 
 from app.core.config import settings
-from app.schemas.document import DocumentMetadata
+from app.schemas.document import DocumentMetadata, FieldCheck
+from app.services.party_normalizer import normalize_party, truncation_suspected
+
+if TYPE_CHECKING:
+    # rule_extractor は日付の正規化にこのモジュールを使うため、実行時には import しない（循環 import 回避）。
+    from app.services.rule_extractor import RuleFields
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +36,45 @@ _ERA_PATTERN = re.compile(
 PENALTY_REQUIRED_MISSING = 0.3
 PENALTY_DATE_UNPARSABLE = 0.2
 PENALTY_OPTIONAL_MISSING = 0.1
-PENALTY_HALLUCINATION = 0.2
+# field_checks で疑いのある項目1つあたりの減点。1項目でも疑いがあれば閾値（既定 0.85）を下回る。
+PENALTY_SUSPICIOUS_FIELD = 0.2
+
+DOCUMENT_TYPES = ("申請書", "通知書", "契約書", "請求書", "その他")
+FIELD_NAMES = ("document_type", "issue_date", "document_number", "sender", "recipient")
+
+
+@dataclass(frozen=True)
+class ValidationOutcome:
+    """検証の結果（確信度つきのメタデータと、項目ごとの自動判定）。"""
+
+    metadata: DocumentMetadata
+    field_checks: dict[str, FieldCheck]
+
+
+def _build_check(
+    value: Optional[str],
+    in_ocr: Optional[bool] = None,
+    truncated: Optional[bool] = None,
+    rule_match: Optional[bool] = None,
+    allowed_value: Optional[bool] = None,
+) -> FieldCheck:
+    """1項目の判定をまとめ、疑いの有無（suspicious）を決める。"""
+    missing = value is None
+    suspicious = (
+        missing
+        or in_ocr is False
+        or truncated is True
+        or rule_match is False
+        or allowed_value is False
+    )
+    return FieldCheck(
+        missing=missing,
+        in_ocr=None if missing else in_ocr,
+        truncated=None if missing else truncated,
+        rule_match=None if missing else rule_match,
+        allowed_value=None if missing else allowed_value,
+        suspicious=suspicious,
+    )
 
 
 class ValidationService:
@@ -138,20 +182,57 @@ class ValidationService:
 
     def validate_and_score(self, raw_data: dict, ocr_text: str) -> DocumentMetadata:
         """SLMの辞書出力を検証し、確信度を計算した DocumentMetadata を返す。"""
+        return self.evaluate(raw_data, ocr_text).metadata
+
+    def evaluate(
+        self,
+        raw_data: dict,
+        ocr_text: str,
+        rules: Optional["RuleFields"] = None,
+        prefer_rules: bool = False,
+    ) -> ValidationOutcome:
+        """SLM の出力と正規表現の抽出値をまとめ、項目ごとの判定（field_checks）と確信度を計算する。
+
+        - 差出人・宛先は「組織名と部署名まで」に整える（敬称・役職・人名を除く）。
+        - 発行日・文書番号は prefer_rules なら正規表現の値を優先し、無ければ SLM の値を使う（逆も同じ）。
+        - 判定 (a) 値が OCR テキストにあるか (b) 途中で切れた疑いがないか (c) 正規表現の値と SLM の値が
+          一致するか のいずれかで疑いがある項目は減点し、1項目でも疑いがあれば閾値未満になるようにする。
+        """
         data = raw_data if isinstance(raw_data, dict) else {}
         haystack = self._compact(ocr_text or "")
 
         document_type = self._clean(data.get("document_type"))
-        raw_issue_date = self._clean(data.get("issue_date"))
-        document_number = self._clean(data.get("document_number"))
-        sender = self._clean(data.get("sender"))
-        recipient = self._clean(data.get("recipient"))
+        slm_issue_date = self._clean(data.get("issue_date"))
+        slm_number = self._clean(data.get("document_number"))
+        sender = normalize_party(self._clean(data.get("sender")))
+        recipient = normalize_party(self._clean(data.get("recipient")))
 
+        rule_issue_date = rules.issue_date_raw if rules is not None else None
+        rule_number = rules.document_number if rules is not None else None
+        if prefer_rules:
+            raw_issue_date = rule_issue_date or slm_issue_date
+            document_number = rule_number or slm_number
+        else:
+            raw_issue_date = slm_issue_date or rule_issue_date
+            document_number = slm_number or rule_number
         issue_date = self.normalize_issue_date(raw_issue_date)
+
+        field_checks = self._field_checks(
+            ocr_text=ocr_text or "",
+            haystack=haystack,
+            document_type=document_type,
+            raw_issue_date=raw_issue_date,
+            issue_date=issue_date,
+            document_number=document_number,
+            sender=sender,
+            recipient=recipient,
+            slm_issue_date=slm_issue_date,
+            slm_number=slm_number,
+            rules=rules,
+        )
 
         score = 1.0
         reasons: list[str] = []
-
         if document_type is None:
             score -= PENALTY_REQUIRED_MISSING
             reasons.append("document_type欠損")
@@ -160,8 +241,7 @@ class ValidationService:
             reasons.append("issue_date欠損")
         elif issue_date is None:
             score -= PENALTY_DATE_UNPARSABLE
-            reasons.append(f"issue_date正規化不可({raw_issue_date})")
-
+            reasons.append("issue_date正規化不可")
         for name, value in (
             ("document_number", document_number),
             ("sender", sender),
@@ -170,21 +250,10 @@ class ValidationService:
             if value is None:
                 score -= PENALTY_OPTIONAL_MISSING
                 reasons.append(f"{name}欠損")
-
-        if haystack:
-            for name, value in (
-                ("document_number", document_number),
-                ("sender", sender),
-                ("recipient", recipient),
-            ):
-                if value is not None and not self._text_present(value, haystack):
-                    score -= PENALTY_HALLUCINATION
-                    reasons.append(f"{name}がOCRテキストに存在しない")
-            if raw_issue_date is not None and not self._date_present(
-                raw_issue_date, issue_date, haystack
-            ):
-                score -= PENALTY_HALLUCINATION
-                reasons.append("issue_dateがOCRテキストに存在しない")
+        for name, check in field_checks.items():
+            if check.suspicious and not check.missing:
+                score -= PENALTY_SUSPICIOUS_FIELD
+                reasons.append(f"{name}に疑い({self._describe(check)})")
 
         score = round(min(1.0, max(0.0, score)), 4)
         needs_review = (
@@ -192,6 +261,7 @@ class ValidationService:
         )
 
         if reasons:
+            # 値そのもの（個人情報を含みうる）はログに出さず、項目名と理由だけを出す。
             logger.info(
                 "確信度=%.2f needs_review=%s 減点理由=%s",
                 score,
@@ -200,7 +270,7 @@ class ValidationService:
             )
 
         try:
-            return DocumentMetadata(
+            metadata = DocumentMetadata(
                 document_type=document_type,
                 issue_date=issue_date,
                 document_number=document_number,
@@ -211,7 +281,7 @@ class ValidationService:
             )
         except ValidationError:
             logger.exception("DocumentMetadata の生成に失敗したため要確認として扱います。")
-            return DocumentMetadata(
+            metadata = DocumentMetadata(
                 document_type=None,
                 issue_date=None,
                 document_number=None,
@@ -220,3 +290,72 @@ class ValidationService:
                 confidence_score=0.0,
                 needs_review=True,
             )
+            field_checks = {name: _build_check(None) for name in FIELD_NAMES}
+        return ValidationOutcome(metadata=metadata, field_checks=field_checks)
+
+    def _field_checks(
+        self,
+        *,
+        ocr_text: str,
+        haystack: str,
+        document_type: Optional[str],
+        raw_issue_date: Optional[str],
+        issue_date: Optional[str],
+        document_number: Optional[str],
+        sender: Optional[str],
+        recipient: Optional[str],
+        slm_issue_date: Optional[str],
+        slm_number: Optional[str],
+        rules: Optional["RuleFields"],
+    ) -> dict[str, FieldCheck]:
+        """項目ごとの判定を作る。OCR テキストが空なら (a)(b) は判定しない（None）。"""
+        has_text = bool(haystack)
+
+        date_rule_match: Optional[bool] = None
+        if slm_issue_date and rules is not None and rules.issue_date:
+            date_rule_match = self.normalize_issue_date(slm_issue_date) == rules.issue_date
+        number_rule_match: Optional[bool] = None
+        if slm_number and rules is not None and rules.document_number:
+            number_rule_match = self._compact(slm_number) == self._compact(rules.document_number)
+
+        return {
+            "document_type": _build_check(
+                document_type, allowed_value=document_type in DOCUMENT_TYPES
+            ),
+            "issue_date": _build_check(
+                issue_date,
+                in_ocr=(
+                    self._date_present(raw_issue_date, issue_date, haystack) if has_text else None
+                ),
+                rule_match=date_rule_match,
+            ),
+            "document_number": _build_check(
+                document_number,
+                in_ocr=self._text_present(document_number, haystack) if has_text else None,
+                rule_match=number_rule_match,
+            ),
+            "sender": _build_check(
+                sender,
+                in_ocr=self._text_present(sender, haystack) if has_text else None,
+                truncated=truncation_suspected(sender, ocr_text) if has_text else None,
+            ),
+            "recipient": _build_check(
+                recipient,
+                in_ocr=self._text_present(recipient, haystack) if has_text else None,
+                truncated=truncation_suspected(recipient, ocr_text) if has_text else None,
+            ),
+        }
+
+    @staticmethod
+    def _describe(check: FieldCheck) -> str:
+        """ログ用に、疑いの理由を短い文字列にする。"""
+        parts = []
+        if check.in_ocr is False:
+            parts.append("OCRに無い")
+        if check.truncated is True:
+            parts.append("切れた疑い")
+        if check.rule_match is False:
+            parts.append("正規表現と不一致")
+        if check.allowed_value is False:
+            parts.append("想定外の値")
+        return "・".join(parts) or "不明"

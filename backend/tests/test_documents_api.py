@@ -96,6 +96,32 @@ def test_upload_low_confidence_is_needs_review(client: TestClient, holder: Pipel
     assert upload(client)["json"]["status"] == "NEEDS_REVIEW"
 
 
+def test_document_response_includes_field_checks(client: TestClient, holder: PipelineHolder) -> None:
+    """API は項目ごとの自動判定を返す。OCR に無い差出人は疑いありになる（P2-02）。"""
+    holder.raw = {**GOOD_RAW, "sender": "架空商事"}
+    body = upload(client)["json"]
+
+    checks = body["field_checks"]
+    assert set(checks) == {"document_type", "issue_date", "document_number", "sender", "recipient"}
+    assert checks["sender"]["in_ocr"] is False
+    assert checks["sender"]["suspicious"] is True
+    assert checks["recipient"]["suspicious"] is False
+    assert body["status"] == "NEEDS_REVIEW"
+
+
+def test_field_checks_are_null_before_analysis_and_on_ocr_failure(
+    client: TestClient, holder: PipelineHolder
+) -> None:
+    login(client, REGISTRAR)
+    response = client.post(
+        "/api/v1/documents/upload", files={"file": ("scan.pdf", PDF_BYTES, "application/pdf")}
+    )
+    assert response.json()["field_checks"] is None
+
+    holder.ocr = FakeOcr(error=RuntimeError("down"))
+    assert upload(client)["json"]["field_checks"] is None
+
+
 def test_upload_ocr_failure_is_recorded_as_failed(client: TestClient, holder: PipelineHolder) -> None:
     holder.ocr = FakeOcr(error=RuntimeError("down"))
     result = upload(client)
@@ -165,7 +191,7 @@ def test_get_unknown_document_returns_404(client: TestClient) -> None:
 
 def test_list_filters_by_status(client: TestClient, holder: PipelineHolder) -> None:
     upload(client)
-    holder.raw = {**GOOD_RAW, "issue_date": None}
+    holder.raw = {**GOOD_RAW, "document_type": None}
     upload(client)
 
     all_docs = client.get("/api/v1/documents").json()
@@ -199,22 +225,22 @@ def test_approve_without_changes_moves_file_and_keeps_ai_score(client: TestClien
     assert body["approved_at"] is not None
     assert body["metadata"]["confidence_score"] == ai_score
     assert body["metadata"]["needs_review"] is False
-    expected = storage / "APPROVED" / "通知書" / "2026-04-01_○○市長_通知書_市総第12号.pdf"
+    expected = storage / "APPROVED" / "通知書" / "2026-04-01_○○市_通知書_市総第12号.pdf"
     assert Path(body["destination_path"]) == expected
     assert expected.is_file()
     assert not Path(uploaded["destination_path"]).exists()
 
 
 def test_approve_with_correction_sets_manual_flag(client: TestClient, holder: PipelineHolder) -> None:
-    holder.raw = {**GOOD_RAW, "issue_date": None}
+    holder.raw = {**GOOD_RAW, "document_type": None}
     uploaded = upload(client)["json"]
     assert uploaded["status"] == "NEEDS_REVIEW"
 
-    result = approve(client, uploaded["document_id"], issue_date="2026-04-01")
+    result = approve(client, uploaded["document_id"], document_type="通知書")
 
     assert result["status_code"] == 200
     assert result["json"]["is_manually_corrected"] is True
-    assert result["json"]["metadata"]["issue_date"] == "2026-04-01"
+    assert result["json"]["metadata"]["document_type"] == "通知書"
 
 
 def test_approve_twice_returns_409(client: TestClient) -> None:

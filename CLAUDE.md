@@ -51,7 +51,9 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 - 一括承認の対象は AWAITING_APPROVAL のみ。NEEDS_REVIEW は1件ずつ確認して承認する
 - ファイル移動は必ず「コピー（`shutil.copy2`）→ 存在とサイズ検証 → 元ファイル削除」
 - SLM 出力が JSON 不正・必須項目欠損なら 1 回だけ自動リトライ（最大2回試行）、それでもダメなら例外を投げず `NEEDS_REVIEW` へ
-- OCR テキストはプロンプト投入前に先頭 4,000 文字へトリミング（`MAX_OCR_CHARS = 4000`）
+- OCR テキストはプロンプト投入前に冒頭 `OCR_HEAD_CHARS`（既定600）＋末尾 `OCR_TAIL_CHARS`（既定300）へトリミング（P2-02 で 4,000 文字の先頭切り詰めから変更）
+- 発行日と文書番号は正規表現で抽出し、SLM は文書種別・差出人・宛先の3項目だけを JSON Schema（structured outputs）で出力する（`SLM_FIELDS_MODE=rules`）。差出人・宛先は「組織名と部署名まで」とし、敬称・役職・人名はコードの後処理で除く
+- 項目ごとの自動判定 `field_checks`（OCR にあるか・途中で切れた疑い・正規表現との一致）を確信度に反映し、API でも返す
 - アップロードは即 `PENDING` を返し、処理はキューで順次実行（Ollama 同時実行 1〜2）
 - 認証：自前（Argon2 ＋ JWT を HttpOnly Cookie）。権限は 登録担当／承認者／管理者。登録者と承認者は同一人物不可。セルフサインアップなし
 - 監査ログ：登録者・承認者・手動修正の有無と内容・移動先パス・日時
@@ -99,4 +101,4 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 | Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 |
 | Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 |
 
-**次に着手するタスク：P2-02（抽出精度と速度の改善）**
+**次に着手するタスク：P2-03（文書 API の拡張）。P2-02 は Azure VM での計測（eval/README.md の手順）が残っている**

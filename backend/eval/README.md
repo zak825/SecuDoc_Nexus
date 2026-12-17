@@ -43,7 +43,28 @@ python -m eval.run --only dummy_01_notice.pdf dummy_03_contract.pdf
 | `review_rate` | 人の確認（NEEDS_REVIEW・FAILED）に回った割合 |
 | `error_docs_sent_to_review` | 誤りを含む文書のうち、人の確認に回った割合（高いほど安全） |
 | `correct_docs_sent_to_review` | 全項目が正しい文書のうち、人の確認に回った割合（低いほど手間が少ない） |
+| `error_docs_below_threshold` | 誤りを含む文書のうち、確信度が閾値未満になった割合（P2-02 の完了条件） |
+| `slm_retry_rate` | SLM に2回以上問い合わせた（リトライした）文書の割合 |
 | `ocr_sec_*`・`slm_sec_*`・`total_sec_*` | 1件あたりの処理時間（平均・中央値・最大） |
+
+詳細 CSV の `suspicious_fields` は、自動判定（`field_checks`）で疑いがあった項目。
+
+## P2-02 の比較の実行例（Azure VM で）
+
+```bash
+# 既定（rules：正規表現＋SLM 3項目、structured outputs、冒頭600＋末尾300文字）
+python -m eval.run --label llama3-rules-schema
+# structured outputs と JSON モードのリトライ率を比べる
+python -m eval.run --output-format json --label llama3-rules-json
+# 5項目すべてを SLM に出させる方式と比べる（精度・slm_sec）
+python -m eval.run --fields-mode full --label llama3-full-schema
+# モデルを比べる（同程度ならライセンス面で Qwen を選ぶ）
+python -m eval.run --model qwen2.5:7b-instruct-q4_K_M --label qwen-rules-schema
+# トリミングの文字数を変えて精度が落ちないか確かめる
+python -m eval.run --head-chars 400 --tail-chars 200 --label llama3-400-200
+```
+
+OCR の費用をかけずに SLM 部分だけを何度も比べるときは `--ocr text` を付ける。
 
 プレゼンや ROADMAP に載せる数値は、実行条件（モデル・OCR・CPU/GPU）と一緒に `docs/` に転記する。
 
