@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class DocumentStatus(str, Enum):
@@ -117,8 +117,19 @@ class DocumentProcessResponse(BaseModel):
         default=False, description="承認時に人がAI抽出値を修正したか"
     )
     uploaded_by: Optional[str] = Field(default=None, description="登録担当（認証導入までは null）")
+    uploaded_by_name: Optional[str] = Field(default=None, description="登録担当の表示名")
     approved_by: Optional[str] = Field(default=None, description="承認者（認証導入までは null）")
+    approved_by_name: Optional[str] = Field(default=None, description="承認者の表示名")
     approved_at: Optional[datetime] = Field(default=None, description="承認日時（UTC）")
+    created_at: Optional[datetime] = Field(default=None, description="登録日時（UTC）")
+    updated_at: Optional[datetime] = Field(default=None, description="最終更新日時（UTC）")
+
+
+class StatusCountsResponse(BaseModel):
+    """ステータスごとの件数（一覧画面の絞り込みタブに出す）。"""
+
+    counts: dict[DocumentStatus, int]
+    total: int
 
 
 class DocumentMetadataDraft(BaseModel):
@@ -201,6 +212,9 @@ class BulkApproveFailure(BaseModel):
 
 class BulkApproveResponse(BaseModel):
     """一括承認の結果（文書ごとに成功・失敗を判定する）。"""
+
+    # 応答では常に両方の一覧を返す（OpenAPI でも必須として生成する）。
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
 
     succeeded: list[str] = Field(default_factory=list, description="承認できた文書ID")
     failed: list[BulkApproveFailure] = Field(default_factory=list)

@@ -35,6 +35,7 @@ def system_info(
         slm_fields_mode=settings.SLM_FIELDS_MODE,
         confidence_threshold=settings.CONFIDENCE_THRESHOLD,
         queue_pending=queue.pending_count,
+        max_upload_mb=settings.MAX_UPLOAD_MB,
         gpu_in_use=None,
     )
 

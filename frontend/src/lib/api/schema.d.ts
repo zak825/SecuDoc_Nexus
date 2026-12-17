@@ -170,6 +170,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/status-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status Counts
+         * @description ステータスごとの文書数を返す（ログイン済み）。件数が0のステータスも含める。
+         */
+        get: operations["status_counts_api_v1_documents_status_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents/upload": {
         parameters: {
             query?: never;
@@ -479,9 +499,9 @@ export interface components {
              * Succeeded
              * @description 承認できた文書ID
              */
-            succeeded?: string[];
+            succeeded: string[];
             /** Failed */
-            failed?: components["schemas"]["BulkApproveFailure"][];
+            failed: components["schemas"]["BulkApproveFailure"][];
         };
         /**
          * ChangePasswordRequest
@@ -640,15 +660,35 @@ export interface components {
              */
             uploaded_by?: string | null;
             /**
+             * Uploaded By Name
+             * @description 登録担当の表示名
+             */
+            uploaded_by_name?: string | null;
+            /**
              * Approved By
              * @description 承認者（認証導入までは null）
              */
             approved_by?: string | null;
             /**
+             * Approved By Name
+             * @description 承認者の表示名
+             */
+            approved_by_name?: string | null;
+            /**
              * Approved At
              * @description 承認日時（UTC）
              */
             approved_at?: string | null;
+            /**
+             * Created At
+             * @description 登録日時（UTC）
+             */
+            created_at?: string | null;
+            /**
+             * Updated At
+             * @description 最終更新日時（UTC）
+             */
+            updated_at?: string | null;
         };
         /**
          * DocumentStatus
@@ -729,6 +769,18 @@ export interface components {
             new_password: string;
         };
         /**
+         * StatusCountsResponse
+         * @description ステータスごとの件数（一覧画面の絞り込みタブに出す）。
+         */
+        StatusCountsResponse: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Total */
+            total: number;
+        };
+        /**
          * SystemInfoResponse
          * @description 画面のフッターや管理画面に表示する動作環境の情報。接続先 URL や秘密情報は含めない。
          */
@@ -764,6 +816,11 @@ export interface components {
              * @description 解析を待っている文書の件数（キュー内）
              */
             queue_pending: number;
+            /**
+             * Max Upload Mb
+             * @description アップロード1件あたりのサイズ上限（MB）
+             */
+            max_upload_mb: number;
             /**
              * Gpu In Use
              * @description Ollama が GPU を使っているか（P2-11 で判定。未判定は null）
@@ -1132,6 +1189,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentProcessResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    status_counts_api_v1_documents_status_counts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatusCountsResponse"];
                 };
             };
             /** @description Validation Error */

@@ -511,6 +511,56 @@
         }
       }
     },
+    "/api/v1/documents/status-counts": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Status Counts",
+        "description": "ステータスごとの文書数を返す（ログイン済み）。件数が0のステータスも含める。",
+        "operationId": "status_counts_api_v1_documents_status_counts_get",
+        "parameters": [
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusCountsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/documents/upload": {
       "post": {
         "tags": [
@@ -1422,6 +1472,10 @@
           }
         },
         "type": "object",
+        "required": [
+          "succeeded",
+          "failed"
+        ],
         "title": "BulkApproveResponse",
         "description": "一括承認の結果（文書ごとに成功・失敗を判定する）。"
       },
@@ -1752,6 +1806,18 @@
             "title": "Uploaded By",
             "description": "登録担当（認証導入までは null）"
           },
+          "uploaded_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By Name",
+            "description": "登録担当の表示名"
+          },
           "approved_by": {
             "anyOf": [
               {
@@ -1763,6 +1829,18 @@
             ],
             "title": "Approved By",
             "description": "承認者（認証導入までは null）"
+          },
+          "approved_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Name",
+            "description": "承認者の表示名"
           },
           "approved_at": {
             "anyOf": [
@@ -1776,6 +1854,32 @@
             ],
             "title": "Approved At",
             "description": "承認日時（UTC）"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "登録日時（UTC）"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最終更新日時（UTC）"
           }
         },
         "type": "object",
@@ -1937,6 +2041,31 @@
         "title": "ResetPasswordRequest",
         "description": "管理者によるパスワード初期化の入力。"
       },
+      "StatusCountsResponse": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/DocumentStatus"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "counts",
+          "total"
+        ],
+        "title": "StatusCountsResponse",
+        "description": "ステータスごとの件数（一覧画面の絞り込みタブに出す）。"
+      },
       "SystemInfoResponse": {
         "properties": {
           "version": {
@@ -1980,6 +2109,11 @@
             "title": "Queue Pending",
             "description": "解析を待っている文書の件数（キュー内）"
           },
+          "max_upload_mb": {
+            "type": "integer",
+            "title": "Max Upload Mb",
+            "description": "アップロード1件あたりのサイズ上限（MB）"
+          },
           "gpu_in_use": {
             "anyOf": [
               {
@@ -2000,7 +2134,8 @@
           "ollama_model",
           "slm_fields_mode",
           "confidence_threshold",
-          "queue_pending"
+          "queue_pending",
+          "max_upload_mb"
         ],
         "title": "SystemInfoResponse",
         "description": "画面のフッターや管理画面に表示する動作環境の情報。接続先 URL や秘密情報は含めない。"

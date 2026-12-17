@@ -12,7 +12,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pypdf import PdfReader
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_document_queue, require_roles
@@ -31,6 +31,7 @@ from app.schemas.document import (
     DocumentMetadataDraft,
     DocumentProcessResponse,
     DocumentStatus,
+    StatusCountsResponse,
 )
 from app.services.audit_service import record_audit
 from app.services.pipeline_service import (
@@ -284,6 +285,20 @@ def list_documents(
     stmt = stmt.offset(offset).limit(limit)
     records = db.scalars(stmt).all()
     return [record.to_response() for record in records]
+
+
+@router.get("/status-counts", response_model=StatusCountsResponse)
+def status_counts(
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StatusCountsResponse:
+    """ステータスごとの文書数を返す（ログイン済み）。件数が0のステータスも含める。"""
+    rows = db.execute(
+        select(DocumentRecord.status, func.count()).group_by(DocumentRecord.status)
+    ).all()
+    found = {str(status): int(count) for status, count in rows}
+    counts = {status: found.get(status.value, 0) for status in DocumentStatus}
+    return StatusCountsResponse(counts=counts, total=sum(counts.values()))
 
 
 @router.post("/upload", response_model=DocumentProcessResponse, status_code=202)

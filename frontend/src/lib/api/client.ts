@@ -25,6 +25,12 @@ export function readCookie(name: string): string | null {
   return null;
 }
 
+/** fetch で直接送るとき（multipart のアップロードなど）に付ける CSRF ヘッダー。 */
+export function csrfHeaders(): Record<string, string> {
+  const token = readCookie(CSRF_COOKIE);
+  return token ? { [CSRF_HEADER]: token } : {};
+}
+
 /** GET 以外のリクエストに、ダブルサブミット方式の CSRF ヘッダーを付ける。 */
 const csrfMiddleware: Middleware = {
   onRequest({ request }) {
@@ -44,3 +50,11 @@ const csrfMiddleware: Middleware = {
  */
 export const api = createClient<paths>({ baseUrl: "", credentials: "same-origin" });
 api.use(csrfMiddleware);
+
+export type DocumentItem = components["schemas"]["DocumentProcessResponse"];
+export type DocumentStatus = components["schemas"]["DocumentStatus"];
+export type DocumentMetadata = components["schemas"]["DocumentMetadata"];
+export type MetadataDraft = components["schemas"]["DocumentMetadataDraft"];
+export type FieldCheck = components["schemas"]["FieldCheck"];
+export type DestinationPreview = components["schemas"]["DestinationPreviewResponse"];
+export type BulkApproveResult = components["schemas"]["BulkApproveResponse"];

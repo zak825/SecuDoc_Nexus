@@ -1,11 +1,14 @@
 import type { ButtonHTMLAttributes } from "react";
 
-type Variant = "primary" | "outline" | "inverse";
+type Variant = "primary" | "approve" | "outline" | "inverse";
 
 const VARIANT_CLASSES: Record<Variant, string> = {
   // 塗りつぶしの主要ボタン（1画面に1つまで）。
   primary:
     "bg-primary text-on-primary hover:bg-primary/90 disabled:bg-primary/50 border border-primary",
+  // 「承認して移動」など承認の主要ボタン（--color-approved-strong に白文字）。
+  approve:
+    "bg-approved-strong text-on-primary hover:bg-approved-strong/90 disabled:bg-approved-strong/50 border border-approved-strong",
   // 副次操作（キャンセル・戻るなど）は紺の枠線と文字。
   outline:
     "bg-on-primary text-primary border border-primary hover:bg-primary/5 disabled:text-primary/50 disabled:border-primary/40",

@@ -18,6 +18,7 @@ class SystemInfoResponse(BaseModel):
     slm_fields_mode: str = Field(..., examples=["rules"])
     confidence_threshold: float = Field(..., examples=[0.85])
     queue_pending: int = Field(..., description="解析を待っている文書の件数（キュー内）")
+    max_upload_mb: int = Field(..., description="アップロード1件あたりのサイズ上限（MB）")
     gpu_in_use: Optional[bool] = Field(
         default=None, description="Ollama が GPU を使っているか（P2-11 で判定。未判定は null）"
     )

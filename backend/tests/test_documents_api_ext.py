@@ -381,8 +381,48 @@ def test_system_info_requires_login_and_hides_internal_urls(client: TestClient) 
     assert body["ollama_model"]
     assert body["slm_fields_mode"] in {"rules", "full"}
     assert body["queue_pending"] == 0
+    assert body["max_upload_mb"] == 20
     assert body["gpu_in_use"] is None
     assert "http" not in str(body)
 
     client.cookies.clear()
     assert client.get("/api/v1/system/info").status_code == 401
+
+
+# --- P2-05：一覧用の表示名・日時とステータス別件数 ---
+
+
+def test_response_includes_display_names_and_timestamps(client: TestClient) -> None:
+    body = upload(client)["json"]
+    assert body["uploaded_by_name"] == REGISTRAR
+    assert body["approved_by_name"] is None
+    assert body["created_at"] is not None and body["updated_at"] is not None
+    # SQLite でも UTC であることが分かる形（+00:00 付き）で返す。
+    assert body["created_at"].endswith(("+00:00", "Z"))
+
+    login(client, APPROVER)
+    payload = {**GOOD_RAW, "confidence_score": 0.9, "needs_review": False}
+    approved = client.post(f"/api/v1/documents/{body['document_id']}/approve", json=payload).json()
+    assert approved["approved_by_name"] == APPROVER
+    listed = client.get("/api/v1/documents").json()
+    assert listed[0]["uploaded_by_name"] == REGISTRAR
+
+
+def test_status_counts_include_zero_statuses(client: TestClient, holder: PipelineHolder) -> None:
+    upload(client)
+    upload(client)
+    holder.raw = {**GOOD_RAW, "document_type": None}
+    upload(client)
+
+    body = client.get("/api/v1/documents/status-counts").json()
+
+    assert body["total"] == 3
+    assert body["counts"] == {
+        "PENDING": 0,
+        "AWAITING_APPROVAL": 2,
+        "NEEDS_REVIEW": 1,
+        "APPROVED": 0,
+        "FAILED": 0,
+    }
+    client.cookies.clear()
+    assert client.get("/api/v1/documents/status-counts").status_code == 401

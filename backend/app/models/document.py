@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.schemas.document import (
@@ -11,6 +11,9 @@ from app.schemas.document import (
     DocumentStatus,
     FieldCheck,
 )
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 
 # 抽出5項目。AI 抽出値と承認値の比較（人手修正の判定）に使う。
@@ -25,6 +28,15 @@ EXTRACTED_FIELDS = (
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _aware(value: Optional[datetime]) -> Optional[datetime]:
+    """タイムゾーンなしの日時（SQLite から読んだ値）を UTC として返す。画面で現地時刻とずれないようにする。"""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class DocumentRecord(Base):
@@ -73,6 +85,14 @@ class DocumentRecord(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    # 一覧・詳細に表示名を出すための参照（読み取り専用）。
+    uploader: Mapped[Optional["User"]] = relationship(
+        "User", foreign_keys=[uploaded_by], lazy="selectin", viewonly=True
+    )
+    approver: Mapped[Optional["User"]] = relationship(
+        "User", foreign_keys=[approved_by], lazy="selectin", viewonly=True
     )
 
     @classmethod
@@ -198,8 +218,12 @@ class DocumentRecord(Base):
             error_message=self.error_message,
             is_manually_corrected=self.is_manually_corrected,
             uploaded_by=self.uploaded_by,
+            uploaded_by_name=self.uploader.display_name if self.uploader else None,
             approved_by=self.approved_by,
-            approved_at=self.approved_at,
+            approved_by_name=self.approver.display_name if self.approver else None,
+            approved_at=_aware(self.approved_at),
+            created_at=_aware(self.created_at),
+            updated_at=_aware(self.updated_at),
         )
 
 
