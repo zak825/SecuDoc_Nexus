@@ -254,7 +254,9 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - 実測：CPU で1ページあたりの時間とメモリ使用量を測る。Ollama と同時に動かして 16GB に収まらなければ、ローカル OCR 構成の推奨メモリを 32GB として動作要件に書く。
 - 代替案：重すぎる場合は Tesseract（jpn、Apache 2.0）を軽量構成として用意する。ライセンス面でも製品化しやすい。
 
-### [ ] P2-10 Docker 化と Compose（16h）
+### [x] P2-10 Docker 化と Compose（16h）
+- **完了：2026-12-17（実績 約2.5h）。`deploy/compose.yml`（proxy＝Caddy 2.11・frontend・backend・ollama 0.40.22・db＝PostgreSQL 16.16・ocr-local〈profile `local-ocr`〉、イメージは版を固定）。ネットワークは公開用 `edge`（proxy だけ）と `internal: true`（それ以外すべて）に分け、公開ポートは proxy の 443 だけ。Azure 構成だけ `compose.azure.yml` で backend に外向きの経路を足す。アプリのビルド設定は `compose.build.yml` に分け、オフライン導入ではソースなしで動かせる。backend・frontend はマルチステージビルドで root 以外のユーザー、全サービスに healthcheck。Caddy は `tls internal`・TLS 1.2/1.3・HSTS・Server ヘッダー削除。`install.sh`（`.env` の生成〈JWT_SECRET・POSTGRES_PASSWORD は乱数、chmod 600〉、構成の決定、イメージのビルドと取得、Ollama のモデルを一時コンテナで取得、`python -m app.cli migrate`、ヘルスチェック待ち、初期管理者の作成とルート証明書の案内）。PostgreSQL は psycopg 3、アプリのログ（所要時間など）が `docker compose logs` に出るよう `LOG_LEVEL` を追加。**
+- 手元の Docker Desktop で確認したこと：全イメージのビルド（ocr-local の YomiToku はビルド中にオフラインで動作確認）、PostgreSQL 16 で 0001〜0005 のマイグレーションと再実行、全サービスが healthy、HTTPS（TLS 1.1 は拒否・1.3 は可）、backend・frontend・ocr-local からインターネットに出られないこと、HTTPS 経由で登録→ocr-local（YomiToku）で OCR→正規表現で発行日と文書番号を抽出→要確認への振り分け、までの一連の流れ。ocr-local の最大メモリは 3.5GB（200dpi）。Ollama のイメージは回線の都合で取得できず、Ollama だけスタブに置き換えて確認した（Azure VM で実物を確認する）。イメージの大きさ：backend 350MB・frontend 301MB・ocr-local（YomiToku）3.9GB。
 - `deploy/compose.yml` のサービス：proxy（Caddy、`tls internal` による TLS 1.2/1.3）、frontend、backend（ワーカーを含む）、ollama、db（PostgreSQL 16）、ocr-local（profile `local-ocr`）。
 - 公開ポートは proxy の 443 だけにする。ollama・db・ocr-local は `internal: true` のネットワークに置き、インターネットへ出られない構成にする。これが Zero Outbound の実証になる。
 - backend と frontend はマルチステージビルドで作り、root 以外のユーザーで実行する。各サービスに healthcheck を付ける。

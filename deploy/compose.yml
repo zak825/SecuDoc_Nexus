@@ -1,0 +1,152 @@
+# SecuDoc Nexus 一式（1組織＝1導入）。install.sh から使う。
+#
+# ネットワーク（Zero Outbound）：
+#   edge     … 利用者からの HTTPS（443）を受ける。proxy だけが属する。
+#   internal … internal: true（外へ出る経路が無い）。frontend・backend・ollama・db・ocr-local はここだけに置く。
+#   Azure の Document Intelligence（Private Endpoint）を使う構成だけ、compose.azure.yml で backend に外向きの経路を足す。
+#
+# 公開ポートは proxy の 443 だけ。
+# アプリのイメージ（frontend・backend・ocr-local）の作り方は compose.build.yml にある。オンライン導入では重ねて使い、
+# オフライン導入では読み込み済みのイメージだけを使う（ソースコードは不要）。
+
+name: secudoc
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  proxy:
+    image: ${CADDY_IMAGE:-caddy:2.11.9-alpine}
+    restart: unless-stopped
+    ports:
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - edge
+      - internal
+    depends_on:
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+
+  frontend:
+    image: secudoc/frontend:${SECUDOC_VERSION:-0.3.0}
+    restart: unless-stopped
+    networks:
+      - internal
+    logging: *logging
+
+  backend:
+    image: secudoc/backend:${SECUDOC_VERSION:-0.3.0}
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql+psycopg://secudoc:${POSTGRES_PASSWORD:?.env の POSTGRES_PASSWORD を設定してください}@db:5432/secudoc
+      JWT_SECRET: ${JWT_SECRET:?.env の JWT_SECRET を設定してください}
+      COOKIE_SECURE: "true"
+      STORAGE_BASE_DIR: /app/storage
+      OCR_ENGINE: ${OCR_ENGINE:-local}
+      OCR_LOCAL_URL: http://ocr-local:8080
+      OCR_LOCAL_TIMEOUT_SEC: ${OCR_LOCAL_TIMEOUT_SEC:-240}
+      AZURE_DOC_INTELLIGENCE_ENDPOINT: ${AZURE_DOC_INTELLIGENCE_ENDPOINT:-}
+      AZURE_DOC_INTELLIGENCE_KEY: ${AZURE_DOC_INTELLIGENCE_KEY:-}
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3:8b-instruct-q4_K_M}
+      OLLAMA_MAX_CONCURRENCY: ${OLLAMA_MAX_CONCURRENCY:-1}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-4096}
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+      OLLAMA_OUTPUT_FORMAT: ${OLLAMA_OUTPUT_FORMAT:-schema}
+      SLM_FIELDS_MODE: ${SLM_FIELDS_MODE:-rules}
+      OCR_HEAD_CHARS: ${OCR_HEAD_CHARS:-600}
+      OCR_TAIL_CHARS: ${OCR_TAIL_CHARS:-300}
+      PROCESS_TIMEOUT_SEC: ${PROCESS_TIMEOUT_SEC:-300}
+      CONFIDENCE_THRESHOLD: ${CONFIDENCE_THRESHOLD:-0.85}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      WRITE_PDF_METADATA: ${WRITE_PDF_METADATA:-true}
+    volumes:
+      - storage:/app/storage
+    networks:
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    logging: *logging
+
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.40.22}
+    restart: unless-stopped
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_MAX_CONCURRENCY:-1}
+    volumes:
+      - ollama:/root/.ollama
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    logging: *logging
+
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:16.16-alpine}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: secudoc
+      POSTGRES_USER: secudoc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env の POSTGRES_PASSWORD を設定してください}
+    volumes:
+      - db:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secudoc -d secudoc"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  ocr-local:
+    profiles: ["local-ocr"]
+    image: secudoc/ocr-local:${SECUDOC_VERSION:-0.3.0}-${OCR_LOCAL_TARGET:-yomitoku}
+    restart: unless-stopped
+    environment:
+      OCR_LOCAL_DEVICE: ${OCR_LOCAL_DEVICE:-cpu}
+      OCR_LOCAL_PDF_DPI: ${OCR_LOCAL_PDF_DPI:-200}
+      OCR_LOCAL_MAX_PAGES: ${OCR_LOCAL_MAX_PAGES:-20}
+      OCR_LOCAL_MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+    networks:
+      - internal
+    logging: *logging
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  storage:
+  db:
+  ollama:

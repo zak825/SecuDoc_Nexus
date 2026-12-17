@@ -1,0 +1,42 @@
+# 入口のリバースプロキシ。TLS は Caddy の内部 CA（tls internal）で発行し、TLS 1.2/1.3 だけを使う。
+# /api と /health はバックエンド、それ以外はフロントエンドに振り分ける（ブラウザからは同一オリジン）。
+{
+	admin off
+	# 内部 CA の証明書だけを使い、外部の認証局（ACME）には問い合わせない。
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+{$SITE_ADDRESS:localhost} {
+	tls internal {
+		protocols tls1.2 tls1.3
+	}
+
+	encode zstd gzip
+
+	request_body {
+		# アップロード上限（MB）に multipart の余白を足す。
+		max_size 32MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	@backend path /api/* /health
+	handle @backend {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
+
+# コンテナ内の死活監視用（外には公開しない）。
+http://127.0.0.1:8081 {
+	respond "ok" 200
+}

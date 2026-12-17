@@ -3,9 +3,11 @@
 使い方:
     python -m app.cli create-admin --username admin [--display-name 管理者]
     python -m app.cli export-openapi --output ../frontend/openapi.json
+    python -m app.cli migrate
 
 create-admin のパスワードは対話入力（画面に表示しない）。作った管理者は初回ログイン時にパスワード変更を求められない。
 export-openapi は FastAPI の OpenAPI スキーマを JSON に書き出す（フロントエンドの型生成に使う。サーバーは起動しない）。
+migrate は DB を最新のスキーマにする（alembic upgrade head。導入・更新時に install.sh から呼ぶ）。
 """
 
 import argparse
@@ -86,7 +88,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     create.add_argument("--display-name", default="管理者")
     export = subcommands.add_parser("export-openapi", help="OpenAPI スキーマを JSON に書き出す")
     export.add_argument("--output", type=Path, required=True)
+    subcommands.add_parser("migrate", help="DB を最新のスキーマにする（alembic upgrade head）")
     args = parser.parse_args(argv)
+
+    if args.command == "migrate":
+        init_db()
+        print("データベースを最新のスキーマにしました。")
+        return 0
 
     if args.command == "export-openapi":
         path = export_openapi(args.output)

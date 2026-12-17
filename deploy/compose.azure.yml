@@ -1,0 +1,11 @@
+# Azure 参照構成（OCR_ENGINE=azure）でだけ重ねる。
+# backend から VNet 内の Document Intelligence の Private Endpoint（10.0.2.x）へ出る経路を足す。
+# VM の NSG で、Private Endpoint 以外への外向き通信を拒否しておくこと（docs/install を参照）。
+services:
+  backend:
+    networks:
+      - internal
+      - azure-egress
+
+networks:
+  azure-egress: {}

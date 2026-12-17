@@ -22,6 +22,24 @@ from app.services.queue_service import DocumentQueue
 logger = logging.getLogger(__name__)
 
 
+def configure_app_logging(level: str) -> None:
+    """アプリのロガー（app.*）を標準エラーに出す。
+
+    uvicorn は自分のロガーしか設定しないため、設定しないと解析の所要時間などの INFO が
+    docker compose logs に出ない。文書本文や個人情報はもともとログに出さない。
+    """
+    app_logger = logging.getLogger("app")
+    app_logger.setLevel(level.upper())
+    if not app_logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+        app_logger.addHandler(handler)
+        app_logger.propagate = False
+
+
+configure_app_logging(settings.LOG_LEVEL)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """起動時に設定確認・マイグレーション・解析キューの起動を行い、終了時にキューを止める。"""

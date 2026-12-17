@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     # 実行環境（development / test / production）。production では開発専用機能を無効にする。
     APP_ENV: str = "development"
+    # アプリのログの出力レベル（DEBUG / INFO / WARNING / ERROR）。
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     PROJECT_NAME: str = "公文書自動フォルダ分けAPI"
     API_V1_STR: str = "/api/v1"

@@ -1,0 +1,8 @@
+# Linux（導入先の Ubuntu・コンテナ）で実行するファイルは、Windows で取り出しても改行を LF に保つ。
+# CRLF のままの install.sh を VM にコピーすると bash が動かないため。
+*.sh text eol=lf
+Dockerfile text eol=lf
+Caddyfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.env.example text eol=lf

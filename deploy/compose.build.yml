@@ -1,0 +1,17 @@
+# アプリのイメージをソースコードからビルドする設定（オンライン導入と、オフライン導入パッケージの作成で使う）。
+# docker compose -f compose.yml -f compose.build.yml build
+services:
+  frontend:
+    build:
+      context: ../frontend
+
+  backend:
+    build:
+      context: ../backend
+
+  ocr-local:
+    build:
+      context: ../ocr-local
+      target: ${OCR_LOCAL_TARGET:-yomitoku}
+      args:
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}

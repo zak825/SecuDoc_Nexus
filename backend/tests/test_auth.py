@@ -388,3 +388,12 @@ def test_export_openapi_writes_schema_with_document_and_auth_paths(tmp_path: Pat
     for path in ("/api/v1/auth/login", "/api/v1/auth/me", "/api/v1/documents/approve-bulk", "/health"):
         assert path in schema["paths"]
     assert "FieldCheck" in schema["components"]["schemas"]
+
+
+def test_migrate_command_brings_database_to_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """install.sh から呼ぶ migrate は init_db（alembic upgrade head）を実行する。"""
+    calls: list[str] = []
+    monkeypatch.setattr(cli, "init_db", lambda: calls.append("init_db"))
+
+    assert cli.main(["migrate"]) == 0
+    assert calls == ["init_db"]
