@@ -101,4 +101,4 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 | Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 |
 | Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 |
 
-**次に着手するタスク：P2-03（文書 API の拡張）。P2-02 は Azure VM での計測（eval/README.md の手順）が残っている**
+**次に着手するタスク：P2-04（Next.js 基盤とログイン画面）。P2-02 は Azure VM での計測（backend/eval/README.md の手順）が残っている**

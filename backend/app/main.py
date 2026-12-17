@@ -9,7 +9,9 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app import __version__
 from app.api.docs import create_docs_router
+from app.api.v1.endpoints.system import health_router
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.database import SessionLocal, init_db
@@ -43,7 +45,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="公文書自動フォルダ分けシステム REST API",
     description="公文書自動フォルダ分けシステム REST API",
-    version="0.2.0",
+    version=__version__,
     lifespan=lifespan,
     # /docs は CSRF ヘッダーを自動で付ける独自版を使う（app/api/docs.py）。
     docs_url=None,
@@ -97,4 +99,5 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
+app.include_router(health_router, tags=["system"])
 app.include_router(create_docs_router(app.openapi_url or "/openapi.json", app.title))

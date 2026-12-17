@@ -121,6 +121,91 @@ class DocumentProcessResponse(BaseModel):
     approved_at: Optional[datetime] = Field(default=None, description="承認日時（UTC）")
 
 
+class DocumentMetadataDraft(BaseModel):
+    """承認者が画面で修正中の5項目（下書き保存・保存先プレビューの入力）。空欄は null。"""
+
+    document_type: Optional[str] = Field(default=None, max_length=64, examples=["通知書"])
+    issue_date: Optional[str] = Field(default=None, description="YYYY-MM-DD", examples=["2026-04-01"])
+    document_number: Optional[str] = Field(default=None, max_length=255, examples=["み総第123号"])
+    sender: Optional[str] = Field(default=None, max_length=255, examples=["みなと市総務部総務課"])
+    recipient: Optional[str] = Field(default=None, max_length=255, examples=["各自治会長"])
+
+    @field_validator("document_type", "document_number", "sender", "recipient", mode="before")
+    @classmethod
+    def blank_string_to_none(cls, value: Optional[str]) -> Optional[str]:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("issue_date")
+    @classmethod
+    def validate_issue_date(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or not value.strip():
+            return None
+        try:
+            datetime.strptime(value, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError("issue_date は YYYY-MM-DD 形式で指定してください。") from exc
+        return value
+
+    def to_metadata(self, confidence_score: float) -> DocumentMetadata:
+        """承認時の形（DocumentMetadata）にする。確信度は AI の値を引き継ぐ。"""
+        return DocumentMetadata(
+            document_type=self.document_type,
+            issue_date=self.issue_date,
+            document_number=self.document_number,
+            sender=self.sender,
+            recipient=self.recipient,
+            confidence_score=confidence_score,
+            needs_review=False,
+        )
+
+
+class DestinationPreviewResponse(BaseModel):
+    """承認した場合の標準ファイル名と保存先（保存ルートからの相対パス）。"""
+
+    standardized_filename: str = Field(..., examples=["2026-04-01_みなと市総務部総務課_通知書_み総第123号.pdf"])
+    destination_path: str = Field(
+        ..., description="保存ルートからの相対パス", examples=["APPROVED/通知書/2026-04-01_みなと市総務部総務課_通知書_み総第123号.pdf"]
+    )
+    name_conflict: bool = Field(
+        ..., description="同名のファイルがすでにある（承認時は末尾に _1 などを付けて保存する）"
+    )
+    can_approve: bool = Field(..., description="承認に必要な項目（文書種別・発行日）がそろっている")
+    missing_fields: list[str] = Field(default_factory=list, description="承認に必要で空の項目")
+
+
+class BulkApproveRequest(BaseModel):
+    """一括承認の対象。AWAITING_APPROVAL の文書だけが承認される。"""
+
+    document_ids: list[str] = Field(..., min_length=1, max_length=100)
+
+    @field_validator("document_ids")
+    @classmethod
+    def unique_ids(cls, value: list[str]) -> list[str]:
+        """重複を除き、順番は保つ。"""
+        return list(dict.fromkeys(value))
+
+
+class BulkApproveFailure(BaseModel):
+    """一括承認で承認できなかった文書と理由。"""
+
+    document_id: str
+    code: str = Field(
+        ...,
+        description="NOT_FOUND / NOT_AWAITING_APPROVAL / SEGREGATION_OF_DUTIES / MISSING_REQUIRED / FILE_MISSING / MOVE_FAILED",
+    )
+    message: str
+
+
+class BulkApproveResponse(BaseModel):
+    """一括承認の結果（文書ごとに成功・失敗を判定する）。"""
+
+    succeeded: list[str] = Field(default_factory=list, description="承認できた文書ID")
+    failed: list[BulkApproveFailure] = Field(default_factory=list)
+
+
 def evaluate_needs_review(
     metadata: DocumentMetadata,
     confidence_threshold: float,

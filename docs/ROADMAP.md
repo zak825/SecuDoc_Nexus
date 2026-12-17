@@ -204,7 +204,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
   - 完了条件：評価セットで、誤りのある項目を含む文書のうち確信度が閾値未満になった割合を測り、結果を記録する。
 - モデルを比べる：`llama3:8b-instruct-q4_K_M` と `qwen2.5:7b-instruct-q4_K_M`（Apache 2.0）。初回の実測では速度・トークン数・精度ともほぼ同等だったため、評価セットの結果で決める。同程度ならライセンス面で Qwen を選ぶ。根拠をドキュメントに残す。
 
-### [ ] P2-03 文書 API の拡張（6h）
+### [x] P2-03 文書 API の拡張（6h）
+- **完了：2026-12-17（実績 約1h）。`/file`（保存ルート配下の検証、inline＋RFC 5987 の filename*、nosniff・no-store・同一オリジンの iframe だけ許可、FILE_VIEWED を記録。承認済みは標準ファイル名で表示）、`PATCH /metadata`（承認待ち・要確認だけ、条件付き UPDATE、職務分離、変更前後を METADATA_UPDATED に記録、AI のスナップショットと確信度は変えない）、`/destination-preview`（保存ルートからの相対パス・同名の有無・承認に足りない項目）、`/approve-bulk`（承認待ちだけ、最大100件、1件ずつ職務分離などを判定して成功と失敗〈理由コード付き〉を返す。単独承認と同じ処理を共通化）、`/health`（認証なし・DB の疎通、失敗は 503）、`/system/info`（バージョン・OCR・モデル・抽出方式・閾値・待ち件数。GPU は P2-11 まで null、接続先 URL は返さない）。**
 - `GET /{id}/file`：DB のパスを保存ルート配下か検証してから返す。`Content-Disposition: inline`（RFC 5987 の filename*）と `X-Content-Type-Options: nosniff` を付ける。閲覧は監査ログに残す。
 - `PATCH /{id}/metadata`（下書き保存）、`POST /{id}/destination-preview`（標準ファイル名と保存先パスを返す。命名ロジックはバックエンドだけに置く）。
 - `POST /approve-bulk`：対象は AWAITING_APPROVAL のみ。職務分離は1件ずつ判定し、結果を成功と失敗の一覧で返す。
