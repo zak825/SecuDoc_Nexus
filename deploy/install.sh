@@ -7,13 +7,14 @@
 #   ./install.sh --ocr-target tesseract  # ローカル OCR を軽量な Tesseract にする
 #   ./install.sh --site-address docs.example.local
 #   ./install.sh --gpu off               # GPU を検出しても使わない（auto：自動検出〈既定〉/ on：必ず使う）
+#   ./install.sh --offline               # オフライン導入パッケージ（build-offline-package.sh で作成）を展開した場所で実行
 #
 # 行うこと：
 #   1. Docker と Docker Compose v2 の確認
 #   2. deploy/.env の生成（JWT_SECRET・POSTGRES_PASSWORD はランダムに作る。既にあれば値を引き継ぐ）
-#   3. 公開イメージの取得と NVIDIA GPU の検出（nvidia-smi と、GPU を割り当てたコンテナで確認）
+#   3. 公開イメージの取得（オフライン：チェックサムの確認と docker load）と NVIDIA GPU の検出
 #   4. 使う Compose ファイルとプロファイルの決定（COMPOSE_FILE・COMPOSE_PROFILES を .env に書く。GPU があれば compose.gpu.yml を重ねる）
-#   5. アプリのイメージのビルドと Ollama のモデルの取得
+#   5. アプリのイメージのビルドと Ollama のモデルの取得（オフライン：パッケージのモデルをボリュームに展開）
 #   6. DB のマイグレーションと起動、ヘルスチェック
 #   7. 初期管理者の作成方法の案内
 set -Eeuo pipefail
@@ -27,6 +28,12 @@ OCR_TARGET_ARG=""
 SITE_ADDRESS_ARG=""
 GPU_MODE="auto"
 GPU_ENABLED=false
+OFFLINE=false
+# オフライン導入パッケージに含まれるファイル。
+PACKAGE_IMAGES="${SCRIPT_DIR}/images.tar"
+PACKAGE_MODELS="${SCRIPT_DIR}/ollama-models.tar"
+PACKAGE_MANIFEST="${SCRIPT_DIR}/offline.env"
+PACKAGE_CHECKSUMS="${SCRIPT_DIR}/SHA256SUMS"
 HEALTH_TIMEOUT_SEC=600
 CPU_TORCH_INDEX="https://download.pytorch.org/whl/cpu"
 GPU_TORCH_INDEX="https://download.pytorch.org/whl/cu124"
@@ -46,6 +53,7 @@ parse_args() {
       --ocr-target) OCR_TARGET_ARG="${2:-}"; shift 2 ;;
       --site-address) SITE_ADDRESS_ARG="${2:-}"; shift 2 ;;
       --gpu) GPU_MODE="${2:-}"; shift 2 ;;
+      --offline) OFFLINE=true; shift ;;
       -h|--help) usage; exit 0 ;;
       *) die "不明なオプションです: $1（--help で使い方を表示）" ;;
     esac
@@ -70,7 +78,8 @@ check_prerequisites() {
 env_get() {
   local key="$1"
   [[ -f "${ENV_FILE}" ]] || return 0
-  grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- || true
+  # Windows で編集されて CRLF になっていても値に \r が入らないようにする。
+  grep -E "^${key}=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true
 }
 
 # .env の値を書き換える（無ければ追記）。値に / や & が入っても壊れないよう、awk で置き換える。
@@ -113,9 +122,36 @@ prepare_env() {
 }
 
 # 使う Compose ファイルとプロファイルを決めて .env に書く（以後の docker compose コマンドもこの構成になる）。
+# オフライン導入パッケージの値（offline.env）を読む。
+manifest_get() {
+  grep -E "^$1=" "${PACKAGE_MANIFEST}" | tail -n 1 | cut -d= -f2- | tr -d '\r'
+}
+
+# パッケージがそろっていて壊れていないかを SHA256 で確かめ、パッケージの構成を .env に反映する。
+verify_package() {
+  local file
+  for file in "${PACKAGE_IMAGES}" "${PACKAGE_MODELS}" "${PACKAGE_MANIFEST}" "${PACKAGE_CHECKSUMS}"; do
+    [[ -f "${file}" ]] || die "オフライン導入パッケージのファイルがありません: $(basename "${file}")（パッケージを展開した場所で実行してください）"
+  done
+  command -v sha256sum >/dev/null 2>&1 || die "sha256sum が見つかりません。"
+  log "パッケージのチェックサムを確かめます（数分かかることがあります）。"
+  (cd "${SCRIPT_DIR}" && sha256sum --check --quiet SHA256SUMS) || die "チェックサムが一致しません。パッケージが壊れているか、書き換えられています。"
+  env_set SECUDOC_VERSION "$(manifest_get SECUDOC_VERSION)"
+  env_set OCR_LOCAL_TARGET "$(manifest_get OCR_LOCAL_TARGET)"
+  env_set OLLAMA_MODEL "$(manifest_get OLLAMA_MODEL)"
+}
+
+load_images() {
+  log "イメージを読み込みます（docker load）。"
+  docker load -i "${PACKAGE_IMAGES}"
+}
+
 configure_compose() {
-  # compose.build.yml はアプリのイメージをソースからビルドするための設定（オンライン導入）。
+  # compose.build.yml はアプリのイメージをソースからビルドするための設定（オンライン導入だけで使う）。
   local files="compose.yml:compose.build.yml" profiles=""
+  if [[ "${OFFLINE}" == true ]]; then
+    files="compose.yml"
+  fi
   if [[ "$(env_get OCR_ENGINE)" == "azure" ]]; then
     files="${files}:compose.azure.yml"
   else
@@ -231,12 +267,30 @@ pull_model() {
   trap - EXIT
 }
 
+# パッケージに入っている Ollama のモデルを、ボリュームに展開する（取得済みなら何もしない）。
+restore_model() {
+  local model image volume="secudoc_ollama"
+  model="$(env_get OLLAMA_MODEL)"
+  image="$(ollama_image)"
+  docker volume create "${volume}" >/dev/null
+  if docker run --rm -v "${volume}:/root/.ollama" --entrypoint test "${image}" -f "/root/.ollama/models/manifests/$(manifest_path "${model}")"; then
+    log "モデル ${model} は展開済みです。"
+    return 0
+  fi
+  log "モデル ${model} をボリュームに展開します。"
+  docker run --rm -v "${volume}:/root/.ollama" -v "${SCRIPT_DIR}:/package:ro" --entrypoint tar "${image}" \
+    -C /root/.ollama -xf /package/ollama-models.tar
+}
+
 migrate_and_start() {
+  # オフラインでは、足りないイメージをインターネットから取りに行かない。
+  local pull="missing"
+  [[ "${OFFLINE}" == false ]] || pull="never"
   log "DB を起動してマイグレーションを実行します。"
-  docker compose up -d db
+  docker compose up -d --pull "${pull}" db
   docker compose run --rm --no-deps backend python -m app.cli migrate
   log "すべてのサービスを起動します。"
-  docker compose up -d
+  docker compose up -d --pull "${pull}"
 }
 
 wait_healthy() {
@@ -282,11 +336,22 @@ main() {
   parse_args "$@"
   check_prerequisites
   prepare_env
-  pull_public_images
-  detect_gpu
-  configure_compose
-  build_images
-  pull_model
+  if [[ "${OFFLINE}" == true ]]; then
+    verify_package
+    load_images
+    detect_gpu
+    if [[ "${GPU_ENABLED}" == true && "$(manifest_get OCR_GPU_BUILD)" != "true" ]]; then
+      warn "このパッケージのローカル OCR は CPU 版です。Ollama だけが GPU を使います（OCR も GPU にするには --gpu を付けて作ったパッケージを使う）。"
+    fi
+    configure_compose
+    restore_model
+  else
+    pull_public_images
+    detect_gpu
+    configure_compose
+    build_images
+    pull_model
+  fi
   migrate_and_start
   wait_healthy
   print_next_steps

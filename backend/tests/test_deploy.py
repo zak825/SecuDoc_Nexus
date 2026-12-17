@@ -140,7 +140,7 @@ BASH = find_bash()
 
 
 @pytest.mark.skipif(BASH is None, reason="動く bash がない環境")
-@pytest.mark.parametrize("script", ["install.sh"])
+@pytest.mark.parametrize("script", ["install.sh", "build-offline-package.sh"])
 def test_shell_scripts_have_valid_syntax(script: str) -> None:
     assert BASH is not None
     result = subprocess.run([BASH, "-n", (DEPLOY / script).as_posix()], capture_output=True, text=True)

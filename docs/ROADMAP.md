@@ -270,6 +270,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `/system/info` で GPU 利用の有無（Ollama の `/api/ps` の `size_vram`）を返し、管理画面と画面のフッターに表示する。
 
 ### [ ] P2-12 オフライン導入パッケージ（8h）
+- **実装完了・Azure VM での検証待ち（2026-12-17、実績 約1h）。** `deploy/build-offline-package.sh [--gpu] [--ocr-target …] [--output …]`：アプリのイメージをビルドし、公開イメージと合わせて `docker save`、Ollama のモデルを一時コンテナで取得してボリュームを tar 化、導入に使うファイル（compose.build.yml は除く）・`offline.env`（版・OCR・GPU ビルドか・モデル）・`SHA256SUMS` をまとめて1つの tar にする（OCR の重みは ocr-local のイメージに含まれる）。`install.sh --offline`：チェックサムの確認（不一致なら何もせず止める）→`docker load`→GPU の検出→モデルをボリュームに展開→`--pull never` で起動。偽の docker コマンドを使ったテストで、パッケージの作成→展開→オフライン導入までの流れと、改ざんしたパッケージを拒否することを確認した。`.env` やパッケージの値は CRLF でも読めるようにした。
+- 残り（Azure VM で実施）：実物のパッケージを作り、NSG で外向き通信をすべて拒否した VM にクリーンインストールして全機能が動くことを確かめる。手元の PC は Ollama のイメージ（3.3GB）の取得が回線の都合で失敗するため、実物のパッケージは作っていない。
 - `deploy/build-offline-package.sh`：`docker save` でイメージを保存し、Ollama のモデルディレクトリ・OCR の重み・`install.sh`・SHA256 チェックサムをまとめて1つの tar にする。
 - `install.sh --offline` では `docker load` で読み込んでから起動する。
 - 検証：Azure VM の NSG でインターネットへの外向き通信をすべて拒否した状態でクリーンにインストールし、全機能が動くことを確認する。
