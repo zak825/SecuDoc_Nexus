@@ -1,0 +1,26 @@
+# GPU 構成（NVIDIA）。install.sh が nvidia-smi と Docker の nvidia ランタイムを検出したときだけ重ねる。
+# Ollama と ocr-local に GPU を割り当て、ocr-local は CUDA 版 PyTorch でビルドする。
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  ocr-local:
+    environment:
+      OCR_LOCAL_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  backend:
+    environment:
+      GPU_ENABLED: "true"

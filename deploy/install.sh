@@ -6,14 +6,16 @@
 #   ./install.sh --ocr azure             # Azure の Document Intelligence（Private Endpoint）を使う
 #   ./install.sh --ocr-target tesseract  # ローカル OCR を軽量な Tesseract にする
 #   ./install.sh --site-address docs.example.local
+#   ./install.sh --gpu off               # GPU を検出しても使わない（auto：自動検出〈既定〉/ on：必ず使う）
 #
 # 行うこと：
 #   1. Docker と Docker Compose v2 の確認
 #   2. deploy/.env の生成（JWT_SECRET・POSTGRES_PASSWORD はランダムに作る。既にあれば値を引き継ぐ）
-#   3. 使う Compose ファイルとプロファイルの決定（COMPOSE_FILE・COMPOSE_PROFILES を .env に書く）
-#   4. イメージの用意（ビルドと取得）と Ollama のモデルの取得
-#   5. DB のマイグレーションと起動、ヘルスチェック
-#   6. 初期管理者の作成方法の案内
+#   3. 公開イメージの取得と NVIDIA GPU の検出（nvidia-smi と、GPU を割り当てたコンテナで確認）
+#   4. 使う Compose ファイルとプロファイルの決定（COMPOSE_FILE・COMPOSE_PROFILES を .env に書く。GPU があれば compose.gpu.yml を重ねる）
+#   5. アプリのイメージのビルドと Ollama のモデルの取得
+#   6. DB のマイグレーションと起動、ヘルスチェック
+#   7. 初期管理者の作成方法の案内
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,7 +25,11 @@ ENV_FILE="${SCRIPT_DIR}/.env"
 OCR_ENGINE_ARG=""
 OCR_TARGET_ARG=""
 SITE_ADDRESS_ARG=""
+GPU_MODE="auto"
+GPU_ENABLED=false
 HEALTH_TIMEOUT_SEC=600
+CPU_TORCH_INDEX="https://download.pytorch.org/whl/cpu"
+GPU_TORCH_INDEX="https://download.pytorch.org/whl/cu124"
 
 log() { printf '\033[1;34m[secudoc]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[secudoc] 注意:\033[0m %s\n' "$*" >&2; }
@@ -39,6 +45,7 @@ parse_args() {
       --ocr) OCR_ENGINE_ARG="${2:-}"; shift 2 ;;
       --ocr-target) OCR_TARGET_ARG="${2:-}"; shift 2 ;;
       --site-address) SITE_ADDRESS_ARG="${2:-}"; shift 2 ;;
+      --gpu) GPU_MODE="${2:-}"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) die "不明なオプションです: $1（--help で使い方を表示）" ;;
     esac
@@ -49,6 +56,7 @@ parse_args() {
   if [[ -n "${OCR_TARGET_ARG}" && ! "${OCR_TARGET_ARG}" =~ ^(yomitoku|tesseract)$ ]]; then
     die "--ocr-target は yomitoku か tesseract を指定してください。"
   fi
+  [[ "${GPU_MODE}" =~ ^(auto|on|off)$ ]] || die "--gpu は auto・on・off のいずれかを指定してください。"
 }
 
 check_prerequisites() {
@@ -113,16 +121,76 @@ configure_compose() {
   else
     profiles="local-ocr"
   fi
+  if [[ "${GPU_ENABLED}" == true ]]; then
+    files="${files}:compose.gpu.yml"
+    env_set OCR_LOCAL_DEVICE cuda
+    env_set TORCH_INDEX_URL "${GPU_TORCH_INDEX}"
+  else
+    env_set OCR_LOCAL_DEVICE cpu
+    env_set TORCH_INDEX_URL "${CPU_TORCH_INDEX}"
+  fi
   env_set COMPOSE_FILE "${files}"
   env_set COMPOSE_PROFILES "${profiles}"
-  log "構成: COMPOSE_FILE=${files} COMPOSE_PROFILES=${profiles:-（なし）}"
+  log "構成: COMPOSE_FILE=${files} COMPOSE_PROFILES=${profiles:-（なし）} GPU=${GPU_ENABLED}"
 }
 
-prepare_images() {
+# compose.yml が使う公開イメージ（Caddy・PostgreSQL・Ollama）の名前。
+public_images() {
+  docker compose -f compose.yml --profile local-ocr config --images | grep -v '^secudoc/' | sort -u
+}
+
+ollama_image() {
+  public_images | grep -m1 '^ollama/ollama' || printf 'ollama/ollama:0.40.22'
+}
+
+pull_public_images() {
+  log "公開イメージ（Caddy・PostgreSQL・Ollama）を取得します。"
+  local image
+  while read -r image; do
+    docker pull "${image}"
+  done < <(public_images)
+}
+
+# NVIDIA GPU を使えるか確かめる。ホストの nvidia-smi に加えて、GPU を割り当てたコンテナの中で
+# nvidia-smi が動くかで判定する（NVIDIA Container Toolkit が無いと、ホストに GPU があっても使えない）。
+gpu_available() {
+  local host_smi=""
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    host_smi="nvidia-smi"
+  elif [[ -x /usr/lib/wsl/lib/nvidia-smi ]]; then
+    host_smi="/usr/lib/wsl/lib/nvidia-smi"   # WSL2（Docker Desktop）の場合
+  fi
+  [[ -n "${host_smi}" ]] || return 1
+  "${host_smi}" -L >/dev/null 2>&1 || return 1
+  docker run --rm --gpus all --entrypoint nvidia-smi "$(ollama_image)" -L >/dev/null 2>&1
+}
+
+detect_gpu() {
+  case "${GPU_MODE}" in
+    off)
+      GPU_ENABLED=false
+      log "GPU は使いません（--gpu off）。"
+      ;;
+    on)
+      gpu_available || die "--gpu on が指定されましたが、GPU を割り当てたコンテナで nvidia-smi が動きません。NVIDIA ドライバーと NVIDIA Container Toolkit を確認してください。"
+      GPU_ENABLED=true
+      log "GPU を使います（--gpu on）。"
+      ;;
+    auto)
+      if gpu_available; then
+        GPU_ENABLED=true
+        log "NVIDIA GPU を検出しました。Ollama とローカル OCR に GPU を割り当てます（compose.gpu.yml）。"
+      else
+        GPU_ENABLED=false
+        log "GPU を検出しなかったため、CPU で動かします。"
+      fi
+      ;;
+  esac
+}
+
+build_images() {
   log "アプリのイメージをビルドします（初回は数十分かかることがあります）。"
   docker compose build
-  log "公開イメージ（Caddy・PostgreSQL・Ollama）を取得します。"
-  docker compose pull --ignore-buildable
 }
 
 # モデル名（例: llama3:8b-instruct-q4_K_M）から、Ollama のボリューム内のマニフェストの場所を返す。
@@ -142,8 +210,7 @@ manifest_path() {
 pull_model() {
   local model image volume container="secudoc-ollama-setup"
   model="$(env_get OLLAMA_MODEL)"; model="${model:-llama3:8b-instruct-q4_K_M}"
-  image="$(docker compose config --images | grep -m1 '^ollama/ollama' || true)"
-  image="${image:-ollama/ollama:0.40.22}"
+  image="$(ollama_image)"
   volume="secudoc_ollama"
   docker volume create "${volume}" >/dev/null
   if docker run --rm -v "${volume}:/root/.ollama" --entrypoint test "${image}" -f "/root/.ollama/models/manifests/$(manifest_path "${model}")"; then
@@ -215,8 +282,10 @@ main() {
   parse_args "$@"
   check_prerequisites
   prepare_env
+  pull_public_images
+  detect_gpu
   configure_compose
-  prepare_images
+  build_images
   pull_model
   migrate_and_start
   wait_healthy

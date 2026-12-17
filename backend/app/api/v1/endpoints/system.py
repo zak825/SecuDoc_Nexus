@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.user import User
 from app.schemas.system import HealthResponse, SystemInfoResponse
+from app.services.gpu_service import detect_gpu_in_use
 from app.services.queue_service import DocumentQueue
 
 logger = logging.getLogger(__name__)
@@ -23,11 +24,15 @@ health_router = APIRouter()
 
 
 @router.get("/info", response_model=SystemInfoResponse)
-def system_info(
+async def system_info(
     _: User = Depends(get_current_user),
     queue: DocumentQueue = Depends(get_document_queue),
 ) -> SystemInfoResponse:
-    """OCR エンジン・モデル・バージョンなどを返す（ログイン済み）。接続先 URL や秘密情報は返さない。"""
+    """OCR エンジン・モデル・バージョン・GPU 利用の有無などを返す（ログイン済み）。
+
+    GPU 利用の有無は Ollama の /api/ps（読み込み中のモデルの VRAM 使用量）で判定する。
+    接続先 URL や秘密情報は返さない。
+    """
     return SystemInfoResponse(
         version=__version__,
         ocr_engine=settings.OCR_ENGINE.strip().lower(),
@@ -36,7 +41,8 @@ def system_info(
         confidence_threshold=settings.CONFIDENCE_THRESHOLD,
         queue_pending=queue.pending_count,
         max_upload_mb=settings.MAX_UPLOAD_MB,
-        gpu_in_use=None,
+        gpu_configured=settings.GPU_ENABLED,
+        gpu_in_use=await detect_gpu_in_use(),
     )
 
 

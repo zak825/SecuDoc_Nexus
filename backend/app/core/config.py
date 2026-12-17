@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     OLLAMA_KEEP_ALIVE: str = "30m"
     # 1件あたりの解析時間の上限（秒）。超えたら FAILED にする。
     PROCESS_TIMEOUT_SEC: int = Field(default=300, ge=1)
+    # 導入時に GPU を検出して GPU 構成（compose.gpu.yml）で起動したか。install.sh が設定し、画面に表示する。
+    GPU_ENABLED: bool = False
     # SLM の出力形式。"schema"：JSON Schema を渡す structured outputs（文書種別を enum で縛る）／
     # "json"：JSON モードだけ（比較用）。
     OLLAMA_OUTPUT_FORMAT: Literal["schema", "json"] = "schema"

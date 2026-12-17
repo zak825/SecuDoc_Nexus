@@ -264,7 +264,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - 開発とテストは SQLite のまま、Compose では PostgreSQL を使う。両方でマイグレーションが通ることを確認する。
 - 以降のタスクでは、Compose で起動できる状態を保つ。
 
-### [ ] P2-11 GPU 自動検出（4h）
+### [x] P2-11 GPU 自動検出（4h）
+- **完了：2026-12-17（実績 約1h）。実機の GPU での確認は P2-13 で行う。** `deploy/compose.gpu.yml`（ollama と ocr-local に NVIDIA デバイスを割り当て、ocr-local は `OCR_LOCAL_DEVICE=cuda`、backend に `GPU_ENABLED=true`）。`install.sh --gpu auto|on|off`（既定 auto）：ホストの `nvidia-smi`（WSL2 の `/usr/lib/wsl/lib/nvidia-smi` を含む）に加え、`docker run --gpus all … nvidia-smi -L` がコンテナ内で動くかで判定し（NVIDIA Container Toolkit が無いと使えないため）、GPU があれば compose.gpu.yml を重ね、ocr-local を CUDA 版 PyTorch（cu124）でビルドする。判定はアプリのビルド前に行う。`/system/info` は Ollama の `/api/ps` の `size_vram` で GPU 使用中・CPU 推論・不明（モデル未読み込み）を返し（`gpu_in_use`、2秒で打ち切り）、導入時の構成を `gpu_configured` で返す。画面はフッターと管理者のトップ画面（動作環境）に表示。
 - `deploy/compose.gpu.yml`（ollama と ocr-local に NVIDIA デバイスを割り当てる）を作る。`install.sh` で `nvidia-smi` と Docker の nvidia ランタイムの有無を確認し、あれば自動的に重ねて起動する。
 - `/system/info` で GPU 利用の有無（Ollama の `/api/ps` の `size_vram`）を返し、管理画面と画面のフッターに表示する。
 

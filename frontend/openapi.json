@@ -1865,7 +1865,7 @@
           "system"
         ],
         "summary": "System Info",
-        "description": "OCR エンジン・モデル・バージョンなどを返す（ログイン済み）。接続先 URL や秘密情報は返さない。",
+        "description": "OCR エンジン・モデル・バージョン・GPU 利用の有無などを返す（ログイン済み）。\n\nGPU 利用の有無は Ollama の /api/ps（読み込み中のモデルの VRAM 使用量）で判定する。\n接続先 URL や秘密情報は返さない。",
         "operationId": "system_info_api_v1_system_info_get",
         "parameters": [
           {
@@ -3009,6 +3009,11 @@
             "title": "Max Upload Mb",
             "description": "アップロード1件あたりのサイズ上限（MB）"
           },
+          "gpu_configured": {
+            "type": "boolean",
+            "title": "Gpu Configured",
+            "description": "導入時に GPU を検出して GPU 構成で起動したか（install.sh が設定）"
+          },
           "gpu_in_use": {
             "anyOf": [
               {
@@ -3019,7 +3024,7 @@
               }
             ],
             "title": "Gpu In Use",
-            "description": "Ollama が GPU を使っているか（P2-11 で判定。未判定は null）"
+            "description": "Ollama が読み込み中のモデルに VRAM を使っているか。モデル未読み込み・取得失敗は null"
           }
         },
         "type": "object",
@@ -3030,7 +3035,8 @@
           "slm_fields_mode",
           "confidence_threshold",
           "queue_pending",
-          "max_upload_mb"
+          "max_upload_mb",
+          "gpu_configured"
         ],
         "title": "SystemInfoResponse",
         "description": "画面のフッターや管理画面に表示する動作環境の情報。接続先 URL や秘密情報は含めない。"

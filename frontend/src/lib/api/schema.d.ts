@@ -540,7 +540,10 @@ export interface paths {
         };
         /**
          * System Info
-         * @description OCR エンジン・モデル・バージョンなどを返す（ログイン済み）。接続先 URL や秘密情報は返さない。
+         * @description OCR エンジン・モデル・バージョン・GPU 利用の有無などを返す（ログイン済み）。
+         *
+         *     GPU 利用の有無は Ollama の /api/ps（読み込み中のモデルの VRAM 使用量）で判定する。
+         *     接続先 URL や秘密情報は返さない。
          */
         get: operations["system_info_api_v1_system_info_get"];
         put?: never;
@@ -1064,8 +1067,13 @@ export interface components {
              */
             max_upload_mb: number;
             /**
+             * Gpu Configured
+             * @description 導入時に GPU を検出して GPU 構成で起動したか（install.sh が設定）
+             */
+            gpu_configured: boolean;
+            /**
              * Gpu In Use
-             * @description Ollama が GPU を使っているか（P2-11 で判定。未判定は null）
+             * @description Ollama が読み込み中のモデルに VRAM を使っているか。モデル未読み込み・取得失敗は null
              */
             gpu_in_use?: boolean | null;
         };

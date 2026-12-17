@@ -426,3 +426,52 @@ def test_status_counts_include_zero_statuses(client: TestClient, holder: Pipelin
     }
     client.cookies.clear()
     assert client.get("/api/v1/documents/status-counts").status_code == 401
+
+
+# --- P2-11：GPU 利用の有無（Ollama の /api/ps） ---
+
+from app.core.config import settings  # noqa: E402
+from app.services import gpu_service  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"models": [{"name": "llama3", "size": 5_000, "size_vram": 5_000}]}, True),
+        ({"models": [{"name": "llama3", "size": 5_000, "size_vram": 0}]}, False),
+        ({"models": []}, None),
+        ({}, None),
+        ("not json object", None),
+        ({"models": [{"name": "x"}]}, None),
+    ],
+)
+def test_gpu_in_use_is_judged_from_size_vram(body: object, expected: object) -> None:
+    assert gpu_service.gpu_in_use_from_ps(body) is expected
+
+
+def test_system_info_reports_gpu_from_ollama(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_detect() -> bool:
+        return True
+
+    monkeypatch.setattr("app.api.v1.endpoints.system.detect_gpu_in_use", fake_detect)
+    monkeypatch.setattr(settings, "GPU_ENABLED", True)
+
+    body = client.get("/api/v1/system/info").json()
+
+    assert body["gpu_in_use"] is True
+    assert body["gpu_configured"] is True
+
+
+def test_detect_gpu_returns_none_when_ollama_is_unreachable() -> None:
+    import asyncio
+
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    async def run() -> object:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+            return await gpu_service.detect_gpu_in_use(http_client)
+
+    assert asyncio.run(run()) is None

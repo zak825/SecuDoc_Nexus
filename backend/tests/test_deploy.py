@@ -153,3 +153,33 @@ def test_install_script_generates_secrets_and_runs_migrations() -> None:
     assert "chmod 600" in text
     assert "python -m app.cli migrate" in text
     assert "create-admin" in text
+
+
+# --- P2-11：GPU 構成 ---
+
+
+def test_gpu_override_assigns_nvidia_only_to_ollama_and_ocr() -> None:
+    gpu = load("compose.gpu.yml")
+    with_devices = {
+        name
+        for name, service in gpu["services"].items()
+        if service.get("deploy", {}).get("resources", {}).get("reservations", {}).get("devices")
+    }
+    assert with_devices == {"ollama", "ocr-local"}
+    for name in with_devices:
+        device = gpu["services"][name]["deploy"]["resources"]["reservations"]["devices"][0]
+        assert device["driver"] == "nvidia" and device["capabilities"] == ["gpu"]
+    assert gpu["services"]["ocr-local"]["environment"]["OCR_LOCAL_DEVICE"] == "cuda"
+    assert gpu["services"]["backend"]["environment"]["GPU_ENABLED"] == "true"
+
+
+def test_install_script_detects_gpu_inside_a_container() -> None:
+    text = (DEPLOY / "install.sh").read_text(encoding="utf-8")
+    # ホストの nvidia-smi だけでなく、GPU を割り当てたコンテナで動くかを確かめる（Container Toolkit の有無）。
+    assert "docker run --rm --gpus all --entrypoint nvidia-smi" in text
+    assert "/usr/lib/wsl/lib/nvidia-smi" in text  # WSL2（Docker Desktop）
+    assert "compose.gpu.yml" in text
+    assert "whl/cu124" in text and "whl/cpu" in text
+    # GPU の判定はアプリのイメージをビルドする前（ocr-local の PyTorch を選ぶため）。
+    main = text[text.index("main() {") :]
+    assert main.index("detect_gpu") < main.index("build_images")

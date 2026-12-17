@@ -1,5 +1,6 @@
 "use client";
 
+import { gpuLabel } from "@/lib/systemInfo";
 import { useSystemInfo } from "@/lib/useSystemInfo";
 
 /** 画面下部に動作環境（バージョン・OCR エンジン・モデル・GPU）を表示する。取得できなければ何も出さない。 */
@@ -15,9 +16,7 @@ export function SystemFooter() {
             <span>v{info.version}</span>
             <span>OCR：{info.ocr_engine}</span>
             <span>モデル：{info.ollama_model}</span>
-            <span>
-              GPU：{info.gpu_in_use === true ? "使用中" : info.gpu_in_use === false ? "未使用（CPU）" : "不明"}
-            </span>
+            <span>推論：{gpuLabel(info)}</span>
           </>
         ) : null}
       </div>

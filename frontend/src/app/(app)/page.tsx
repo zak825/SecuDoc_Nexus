@@ -5,10 +5,13 @@ import Link from "next/link";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS } from "@/lib/auth/roles";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { menuForRole } from "@/lib/navigation";
+import { gpuLabel } from "@/lib/systemInfo";
+import { useSystemInfo } from "@/lib/useSystemInfo";
 
 /** ログイン後のトップ画面。権限に応じたメニューを並べる。 */
 export default function HomePage() {
   const { state } = useAuth();
+  const info = useSystemInfo();
   if (state.status !== "authenticated") {
     return null;
   }
@@ -59,6 +62,32 @@ export default function HomePage() {
           ))}
         </ul>
       </section>
+
+      {user.role === "ADMIN" && info ? (
+        <section aria-labelledby="system-heading" className="rounded-lg border border-primary/20 bg-on-primary p-5">
+          <h2 id="system-heading" className="text-lg font-bold text-primary">
+            動作環境
+          </h2>
+          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr_auto_1fr]">
+            <dt className="text-text/75">バージョン</dt>
+            <dd>v{info.version}</dd>
+            <dt className="text-text/75">OCR エンジン</dt>
+            <dd>{info.ocr_engine}</dd>
+            <dt className="text-text/75">SLM モデル</dt>
+            <dd className="font-mono">{info.ollama_model}</dd>
+            <dt className="text-text/75">推論</dt>
+            <dd>{gpuLabel(info)}</dd>
+            <dt className="text-text/75">抽出方式</dt>
+            <dd>{info.slm_fields_mode === "rules" ? "正規表現＋SLM（3項目）" : "SLM（5項目）"}</dd>
+            <dt className="text-text/75">確信度の閾値</dt>
+            <dd className="tabular-nums">{info.confidence_threshold.toFixed(2)}</dd>
+            <dt className="text-text/75">解析待ち</dt>
+            <dd className="tabular-nums">{info.queue_pending} 件</dd>
+            <dt className="text-text/75">アップロード上限</dt>
+            <dd className="tabular-nums">{info.max_upload_mb} MB</dd>
+          </dl>
+        </section>
+      ) : null}
     </div>
   );
 }
