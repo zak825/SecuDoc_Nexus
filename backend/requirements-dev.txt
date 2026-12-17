@@ -1,2 +1,4 @@
 -r requirements.txt
 pytest>=8.0
+# eval/generate_documents.py（評価用の架空文書の生成）で使う
+Pillow>=10.0

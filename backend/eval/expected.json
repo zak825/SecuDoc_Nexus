@@ -1,0 +1,390 @@
+{
+  "dummy_01_notice.pdf": {
+    "doc_id": "01",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2026-04-01",
+      "document_number": "み総第123号",
+      "sender": "みなと市総務部総務課",
+      "recipient": "各自治会長"
+    },
+    "note": "P1-09 の通知書。宛先は役職そのもの（例外）。差出人は役職・人名付き。",
+    "tags": [
+      "p1-09",
+      "和暦",
+      "役職宛て"
+    ]
+  },
+  "dummy_02_invoice.pdf": {
+    "doc_id": "02",
+    "expected": {
+      "document_type": "請求書",
+      "issue_date": "2026-11-30",
+      "document_number": "MDS-2026-1130",
+      "sender": "株式会社ミナトデータサービス",
+      "recipient": "みなと市総務部情報政策課"
+    },
+    "note": "P1-09 の請求書。宛先の部署名（情報政策課）が欠けやすい。本文に支払期限の日付がある。",
+    "tags": [
+      "p1-09",
+      "西暦",
+      "部署名",
+      "日付の罠"
+    ]
+  },
+  "dummy_03_contract.pdf": {
+    "doc_id": "03",
+    "expected": {
+      "document_type": "契約書",
+      "issue_date": "2026-04-01",
+      "document_number": "み契第2026-15号",
+      "sender": "みなと市",
+      "recipient": "株式会社ミナトデータサービス"
+    },
+    "note": "P1-09 の契約書。締結日と当事者が文書の末尾にある。甲を差出人、乙を宛先とする。",
+    "tags": [
+      "p1-09",
+      "和暦",
+      "末尾の日付",
+      "甲乙"
+    ]
+  },
+  "notice_04.png": {
+    "doc_id": "04",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2026-06-15",
+      "document_number": "み教学第45号",
+      "sender": "みなと市教育委員会事務局学校教育課",
+      "recipient": "みなと市立港小学校"
+    },
+    "note": "宛先が「学校名＋校長＋様」。差出人は部署名まで長い。",
+    "tags": [
+      "西暦",
+      "役職と敬称"
+    ]
+  },
+  "invoice_05.jpg": {
+    "doc_id": "05",
+    "expected": {
+      "document_type": "請求書",
+      "issue_date": "2026-10-31",
+      "document_number": "NP-0815",
+      "sender": "有限会社なぎさ印刷",
+      "recipient": "みなと市市民部広報課"
+    },
+    "note": "和暦の請求日。宛先は「御中」付き。",
+    "tags": [
+      "和暦",
+      "敬称"
+    ]
+  },
+  "application_06.pdf": {
+    "doc_id": "06",
+    "expected": {
+      "document_type": "申請書",
+      "issue_date": "2026-05-20",
+      "document_number": "み観協第15号",
+      "sender": "一般社団法人みなと観光協会",
+      "recipient": "みなと市"
+    },
+    "note": "宛先が「市長＋人名＋様」→ 組織名（みなと市）が正解。申請者欄に代表者の役職と人名。",
+    "tags": [
+      "和暦",
+      "役職と敬称"
+    ]
+  },
+  "contract_07.png": {
+    "doc_id": "07",
+    "expected": {
+      "document_type": "契約書",
+      "issue_date": "2026-09-01",
+      "document_number": "か建契第8号",
+      "sender": "かもめ町",
+      "recipient": "株式会社しおさい建設"
+    },
+    "note": "西暦の契約書。締結日と当事者は末尾。",
+    "tags": [
+      "西暦",
+      "末尾の日付",
+      "甲乙"
+    ]
+  },
+  "notice_08.jpg": {
+    "doc_id": "08",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2019-05-08",
+      "document_number": "青環廃第201号",
+      "sender": "青葉県環境部廃棄物対策課",
+      "recipient": "株式会社しおさい建設"
+    },
+    "note": "令和元年の和暦。宛先は「代表取締役 様」付き。",
+    "tags": [
+      "令和元年",
+      "役職と敬称"
+    ]
+  },
+  "invoice_09.pdf": {
+    "doc_id": "09",
+    "expected": {
+      "document_type": "請求書",
+      "issue_date": "2026-12-18",
+      "document_number": "SC-2026-118",
+      "sender": "株式会社しおさい建設",
+      "recipient": "かもめ町建設課"
+    },
+    "note": "西暦。請求先の行に「御中」。",
+    "tags": [
+      "西暦",
+      "敬称"
+    ]
+  },
+  "application_10.png": {
+    "doc_id": "10",
+    "expected": {
+      "document_type": "申請書",
+      "issue_date": "2026-08-03",
+      "document_number": "うみ第12号",
+      "sender": "特定非営利活動法人うみかぜ",
+      "recipient": "かもめ町"
+    },
+    "note": "宛先が「町長＋様」→ 組織名（かもめ町）が正解。全角数字。",
+    "tags": [
+      "和暦",
+      "全角数字",
+      "役職と敬称"
+    ]
+  },
+  "other_11.jpg": {
+    "doc_id": "11",
+    "expected": {
+      "document_type": "その他",
+      "issue_date": "2026-03-27",
+      "document_number": "MDS-R-0327",
+      "sender": "株式会社ミナトデータサービス",
+      "recipient": "みなと市総務部情報政策課"
+    },
+    "note": "報告書（4種別のどれでもない → その他）。",
+    "tags": [
+      "和暦",
+      "その他"
+    ]
+  },
+  "notice_12.pdf": {
+    "doc_id": "12",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2026-07-10",
+      "document_number": "み情第88号",
+      "sender": "みなと市総務部情報政策課",
+      "recipient": "株式会社ミナトデータサービス"
+    },
+    "note": "西暦。件名の後に日付と番号が並ぶ配置。",
+    "tags": [
+      "西暦"
+    ]
+  },
+  "contract_13.jpg": {
+    "doc_id": "13",
+    "expected": {
+      "document_type": "契約書",
+      "issue_date": "2026-02-02",
+      "document_number": "青契第2025-301号",
+      "sender": "青葉県",
+      "recipient": "有限会社なぎさ印刷"
+    },
+    "note": "和暦の契約書。甲は「県知事」名義だが正解は組織名（青葉県）。",
+    "tags": [
+      "和暦",
+      "末尾の日付",
+      "甲乙"
+    ]
+  },
+  "invoice_14.png": {
+    "doc_id": "14",
+    "expected": {
+      "document_type": "請求書",
+      "issue_date": "2026-09-30",
+      "document_number": "KF-2609-07",
+      "sender": "株式会社かもめフーズ",
+      "recipient": "みなと市教育委員会事務局学校給食課"
+    },
+    "note": "全角数字の和暦。納品期間・支払期限など日付が多い。",
+    "tags": [
+      "和暦",
+      "全角数字",
+      "日付の罠"
+    ]
+  },
+  "application_15.jpg": {
+    "doc_id": "15",
+    "expected": {
+      "document_type": "申請書",
+      "issue_date": "2026-11-04",
+      "document_number": null,
+      "sender": "株式会社かもめフーズ",
+      "recipient": "みなと市保健所"
+    },
+    "note": "文書番号のない申請書（正解は null）。宛先は「保健所長 様」→ 組織名。",
+    "tags": [
+      "西暦",
+      "文書番号なし",
+      "役職と敬称"
+    ]
+  },
+  "notice_16.png": {
+    "doc_id": "16",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2026-01-09",
+      "document_number": "み市第3号",
+      "sender": "みなと市市民部市民協働課",
+      "recipient": "各町内会長"
+    },
+    "note": "宛先が役職そのもの（例外）。",
+    "tags": [
+      "和暦",
+      "役職宛て"
+    ]
+  },
+  "invoice_17.jpg": {
+    "doc_id": "17",
+    "expected": {
+      "document_type": "請求書",
+      "issue_date": "2026-08-31",
+      "document_number": "AS-INV-20260831",
+      "sender": "株式会社青葉システム",
+      "recipient": "青葉県総務部財政課"
+    },
+    "note": "西暦（スラッシュ区切り）。宛先は県の部署まで。",
+    "tags": [
+      "西暦",
+      "部署名"
+    ]
+  },
+  "contract_18.pdf": {
+    "doc_id": "18",
+    "expected": {
+      "document_type": "契約書",
+      "issue_date": "2026-04-01",
+      "document_number": "み教契第2026-7号",
+      "sender": "みなと市教育委員会",
+      "recipient": "特定非営利活動法人うみかぜ"
+    },
+    "note": "西暦の業務委託契約書。甲は教育委員会。",
+    "tags": [
+      "西暦",
+      "末尾の日付",
+      "甲乙"
+    ]
+  },
+  "application_19.png": {
+    "doc_id": "19",
+    "expected": {
+      "document_type": "申請書",
+      "issue_date": "2025-12-12",
+      "document_number": "港小第42号",
+      "sender": "みなと市立港小学校",
+      "recipient": "みなと市教育委員会"
+    },
+    "note": "令和7年。差出人は「学校長＋人名」→ 学校名。宛先は「教育長 様」→ 組織名。",
+    "tags": [
+      "和暦",
+      "役職と敬称"
+    ]
+  },
+  "notice_20.jpg": {
+    "doc_id": "20",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2019-03-29",
+      "document_number": "か総第310号",
+      "sender": "かもめ町総務課",
+      "recipient": "有限会社なぎさ印刷"
+    },
+    "note": "平成31年の和暦。",
+    "tags": [
+      "平成",
+      "役職と敬称"
+    ]
+  },
+  "other_21.pdf": {
+    "doc_id": "21",
+    "expected": {
+      "document_type": "その他",
+      "issue_date": "2026-10-05",
+      "document_number": "Q-2026-1005",
+      "sender": "株式会社青葉システム",
+      "recipient": "かもめ町企画課"
+    },
+    "note": "見積書（4種別のどれでもない → その他）。有効期限の日付がある。",
+    "tags": [
+      "西暦",
+      "その他",
+      "日付の罠"
+    ]
+  },
+  "invoice_22.png": {
+    "doc_id": "22",
+    "expected": {
+      "document_type": "請求書",
+      "issue_date": "2026-08-20",
+      "document_number": "み観協請第31号",
+      "sender": "一般社団法人みなと観光協会",
+      "recipient": "みなと市産業振興部観光課"
+    },
+    "note": "和暦の請求書（団体発行で「第◯号」形式の番号）。",
+    "tags": [
+      "和暦",
+      "部署名"
+    ]
+  },
+  "contract_23.jpg": {
+    "doc_id": "23",
+    "expected": {
+      "document_type": "契約書",
+      "issue_date": "2026-06-01",
+      "document_number": "KF-契-0601",
+      "sender": "株式会社かもめフーズ",
+      "recipient": "株式会社ミナトデータサービス"
+    },
+    "note": "民間同士の契約書（和暦）。",
+    "tags": [
+      "和暦",
+      "末尾の日付",
+      "甲乙"
+    ]
+  },
+  "notice_24.pdf": {
+    "doc_id": "24",
+    "expected": {
+      "document_type": "通知書",
+      "issue_date": "2026-02-16",
+      "document_number": "青教総第77号",
+      "sender": "青葉県教育委員会",
+      "recipient": "みなと市教育委員会"
+    },
+    "note": "行政機関同士の通知（西暦）。宛先は「教育長 殿」付き。",
+    "tags": [
+      "西暦",
+      "役職と敬称"
+    ]
+  },
+  "application_25.jpg": {
+    "doc_id": "25",
+    "expected": {
+      "document_type": "申請書",
+      "issue_date": "2026-07-27",
+      "document_number": null,
+      "sender": "株式会社青葉システム",
+      "recipient": "青葉県"
+    },
+    "note": "文書番号のない申請書（正解は null）。宛先は「県知事 様」→ 組織名。",
+    "tags": [
+      "西暦",
+      "文書番号なし",
+      "役職と敬称"
+    ]
+  }
+}

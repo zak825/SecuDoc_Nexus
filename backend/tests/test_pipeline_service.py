@@ -176,6 +176,41 @@ def test_analyze_does_not_touch_files(storage: Path) -> None:
     assert list(storage.iterdir()) == []
 
 
+class SlowSlm(FakeSlm):
+    """応答までに時間がかかる偽 SLM（所要時間の計測を確かめる）。"""
+
+    async def extract_metadata(self, ocr_text: str) -> dict:
+        await asyncio.sleep(0.05)
+        return await super().extract_metadata(ocr_text)
+
+
+def test_analyze_reports_ocr_and_slm_time_separately() -> None:
+    """OCR と SLM の所要時間を分けて返し、合計はその和以上になる（P2-01）。"""
+    pipeline = DocumentPipelineService(
+        ocr_engine=FakeOcr(),
+        slm_service=SlowSlm(GOOD_RAW),
+        validation_service=ValidationService(confidence_threshold=0.85),
+    )
+    result = asyncio.run(pipeline.analyze_document(FILE_BYTES, "application/pdf", "12345678-t"))
+
+    assert result.timings is not None
+    assert result.timings.slm_sec >= 0.04
+    assert result.timings.ocr_sec >= 0.0
+    assert result.timings.total_sec >= result.timings.ocr_sec + result.timings.slm_sec
+
+
+def test_ocr_failure_reports_ocr_time_only() -> None:
+    result = asyncio.run(
+        make_pipeline(GOOD_RAW, ocr=FakeOcr(error=RuntimeError("boom"))).analyze_document(
+            FILE_BYTES, "application/pdf", "12345678-u"
+        )
+    )
+    assert result.status == DocumentStatus.FAILED
+    assert result.timings is not None
+    assert result.timings.slm_sec == 0.0
+    assert result.timings.total_sec == result.timings.ocr_sec
+
+
 def test_traversal_in_upload_filename_stays_in_storage(storage: Path) -> None:
     response = asyncio.run(
         process(make_pipeline(GOOD_RAW), FILE_BYTES, "../../evil.pdf", "application/pdf")

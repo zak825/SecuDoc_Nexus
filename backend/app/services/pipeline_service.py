@@ -2,6 +2,7 @@ import asyncio
 import logging
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -157,12 +158,23 @@ def _move_file_safely(source: Path, destination: Path) -> None:
 
 
 @dataclass(frozen=True)
+class StageTimings:
+    """解析の段階ごとの所要時間（秒）。精度評価（eval）と性能の記録に使う。"""
+
+    ocr_sec: float
+    slm_sec: float
+    total_sec: float
+
+
+@dataclass(frozen=True)
 class AnalysisResult:
     """解析（OCR → SLM → 検証）の結果。"""
 
     status: DocumentStatus
     metadata: Optional[DocumentMetadata]
     error_message: Optional[str]
+    # 段階ごとの所要時間。解析に入る前に失敗した場合（ファイル欠落・時間切れ）は None。
+    timings: Optional[StageTimings] = None
 
 
 async def save_to_quarantine(file_bytes: bytes, filename: str, document_id: str) -> str:
@@ -214,36 +226,52 @@ class DocumentPipelineService:
         OCR に失敗したら FAILED。AI の判定だけで APPROVED にはしない（Human-in-the-Loop）。
         """
         logger.info("解析開始: id=%s size=%d", document_id, len(file_bytes))
+        started = time.perf_counter()
         try:
             ocr_text = await self._get_ocr_engine().extract_text(file_bytes, content_type)
         except Exception:
-            logger.exception("OCR段階で失敗しました: id=%s", document_id)
+            ocr_sec = time.perf_counter() - started
+            logger.exception("OCR段階で失敗しました: id=%s ocr_sec=%.2f", document_id, ocr_sec)
             return AnalysisResult(
                 status=DocumentStatus.FAILED,
                 metadata=None,
                 error_message=OCR_FAILED_MESSAGE,
+                timings=StageTimings(ocr_sec=ocr_sec, slm_sec=0.0, total_sec=ocr_sec),
             )
+        ocr_done = time.perf_counter()
+        ocr_sec = ocr_done - started
+        logger.info("OCR完了: id=%s ocr_sec=%.2f chars=%d", document_id, ocr_sec, len(ocr_text))
 
         if not ocr_text.strip():
             logger.warning("OCRテキストが空でした: id=%s", document_id)
 
         raw_metadata = await self.slm_service.extract_metadata(ocr_text)
+        slm_sec = time.perf_counter() - ocr_done
+        logger.info("SLM完了: id=%s slm_sec=%.2f", document_id, slm_sec)
+
         metadata = self.validation_service.validate_and_score(raw_metadata, ocr_text)
         status = (
             DocumentStatus.NEEDS_REVIEW
             if metadata.needs_review
             else DocumentStatus.AWAITING_APPROVAL
         )
+        timings = StageTimings(
+            ocr_sec=ocr_sec, slm_sec=slm_sec, total_sec=time.perf_counter() - started
+        )
         logger.info(
-            "解析完了: id=%s status=%s confidence=%.2f",
+            "解析完了: id=%s status=%s confidence=%.2f ocr_sec=%.2f slm_sec=%.2f total_sec=%.2f",
             document_id,
             status.value,
             metadata.confidence_score,
+            timings.ocr_sec,
+            timings.slm_sec,
+            timings.total_sec,
         )
         return AnalysisResult(
             status=status,
             metadata=metadata,
             error_message=None if raw_metadata else SLM_EMPTY_MESSAGE,
+            timings=timings,
         )
 
     async def approve_and_move_document(

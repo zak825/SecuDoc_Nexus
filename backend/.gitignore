@@ -34,3 +34,6 @@ storage/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Evaluation results (eval/run.py の出力。共有する結果は docs/ に転記する)
+eval/results/
