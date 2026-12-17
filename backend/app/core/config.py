@@ -70,6 +70,8 @@ class Settings(BaseSettings):
 
     # アップロード1件あたりのサイズ上限（MB）。既定 20MB。
     MAX_UPLOAD_MB: int = Field(default=20, ge=1)
+    # 承認した PDF のプロパティ（文書情報）にメタデータを書き込むか。
+    WRITE_PDF_METADATA: bool = True
 
     # --- 認証 ---
     # JWT の署名鍵。本番では必ず長いランダム値を設定する（空だと起動時にエラー）。

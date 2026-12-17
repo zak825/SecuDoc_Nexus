@@ -10,6 +10,7 @@ from typing import Optional
 from app.core.config import settings
 from app.schemas.document import DocumentMetadata, DocumentStatus, FieldCheck
 from app.services.ocr_service import OcrEngine, get_ocr_engine
+from app.services.pdf_metadata import write_pdf_metadata
 from app.services.rule_extractor import extract_rule_fields
 from app.services.slm_service import SLMService
 from app.services.validation_service import ValidationService
@@ -319,8 +320,14 @@ class DocumentPipelineService:
 
         destination = await asyncio.to_thread(_ensure_unique_path, destination)
         await asyncio.to_thread(_move_file_safely, source, destination)
-
         logger.info("承認移動完了: id=%s -> %s", document_id, destination)
+
+        if settings.WRITE_PDF_METADATA and destination.suffix.lower() == ".pdf":
+            try:
+                await asyncio.to_thread(write_pdf_metadata, destination, metadata, document_id)
+            except Exception:
+                # プロパティの書き込みは補助機能。失敗しても承認と移動は完了しているので止めない。
+                logger.warning("PDF へのメタデータ書き込みに失敗しました（承認は完了）: id=%s", document_id, exc_info=True)
         return destination.as_posix()
 
 

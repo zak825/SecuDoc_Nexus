@@ -26,6 +26,8 @@ class AuditAction(str, Enum):
     EXPORTED = "EXPORTED"
     USER_CREATED = "USER_CREATED"
     USER_UPDATED = "USER_UPDATED"
+    TOKEN_CREATED = "TOKEN_CREATED"
+    TOKEN_REVOKED = "TOKEN_REVOKED"
 
 
 class AuditLogAppendOnlyError(RuntimeError):

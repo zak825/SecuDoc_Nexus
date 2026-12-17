@@ -367,6 +367,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/exports/ledger.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Ledger
+         * @description 承認済み文書の文書台帳を CSV で出力する。数式として解釈されうるセルは無害化する。
+         */
+        get: operations["export_ledger_api_v1_exports_ledger_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/exports/approved.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Zip
+         * @description 承認済み文書を <文書種別>/<標準ファイル名> の構成の ZIP でストリーミング出力する。
+         */
+        get: operations["export_zip_api_v1_exports_approved_zip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approved": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Approved
+         * @description 承認済み文書を承認日時の新しい順に返す。呼び出しは監査ログ（EXPORTED）に残す。
+         */
+        get: operations["list_approved_api_v1_approved_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approved/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Approved
+         * @description 承認済み文書1件のメタデータを返す。承認前の文書は 404。
+         */
+        get: operations["get_approved_api_v1_approved__document_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approved/{document_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Approved File
+         * @description 承認済み文書のファイルをダウンロードさせる。保存ルート配下であることを確かめてから返す。
+         */
+        get: operations["download_approved_file_api_v1_approved__document_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/api-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tokens
+         * @description 発行済みのトークンを新しい順に返す（失効したものも含む。平文は返さない）。
+         */
+        get: operations["list_tokens_api_v1_api_tokens_get"];
+        put?: never;
+        /**
+         * Create Token
+         * @description 読み取り専用の API トークンを発行する。平文はこの応答でしか返さない。
+         */
+        post: operations["create_token_api_v1_api_tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/api-tokens/{token_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Token
+         * @description トークンを失効させる。以後そのトークンでは /approved を呼べない。
+         */
+        post: operations["revoke_token_api_v1_api_tokens__token_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audit-logs": {
         parameters: {
             query?: never;
@@ -432,11 +576,99 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * ApiTokenCreate
+         * @description API トークンの発行。名前は連携先が分かるように付ける。
+         */
+        ApiTokenCreate: {
+            /**
+             * Name
+             * @example 文書管理システム連携
+             */
+            name: string;
+        };
+        /**
+         * ApiTokenCreated
+         * @description 発行直後の応答。token（平文）はこの1回しか表示しない。
+         */
+        ApiTokenCreated: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Token Prefix */
+            token_prefix: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Token
+             * @description Authorization: Bearer に入れる値。再表示できないので控えておく
+             */
+            token: string;
+        };
+        /**
+         * ApiTokenResponse
+         * @description API トークンの情報（平文は含めない）。
+         */
+        ApiTokenResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Token Prefix */
+            token_prefix: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+        };
+        /**
+         * ApprovedDocumentResponse
+         * @description 外部連携用の承認済み文書（保存先は保存ルートからの相対パス）。
+         */
+        ApprovedDocumentResponse: {
+            /** Document Id */
+            document_id: string;
+            /** Document Type */
+            document_type: string | null;
+            /** Issue Date */
+            issue_date: string | null;
+            /** Document Number */
+            document_number: string | null;
+            /** Sender */
+            sender: string | null;
+            /** Recipient */
+            recipient: string | null;
+            /** Standardized Filename */
+            standardized_filename: string;
+            /**
+             * Destination Path
+             * @description 保存ルートからの相対パス
+             * @example APPROVED/通知書/2026-04-01_みなと市_通知書_み総第1号.pdf
+             */
+            destination_path: string;
+            /** Approved At */
+            approved_at: string | null;
+            /** Is Manually Corrected */
+            is_manually_corrected: boolean;
+        };
+        /**
          * AuditAction
          * @description 監査ログに残す操作の種類。
          * @enum {string}
          */
-        AuditAction: "LOGIN" | "LOGIN_FAILED" | "UPLOAD" | "EXTRACTED" | "METADATA_UPDATED" | "APPROVED" | "RETRY" | "FILE_VIEWED" | "EXPORTED" | "USER_CREATED" | "USER_UPDATED";
+        AuditAction: "LOGIN" | "LOGIN_FAILED" | "UPLOAD" | "EXTRACTED" | "METADATA_UPDATED" | "APPROVED" | "RETRY" | "FILE_VIEWED" | "EXPORTED" | "USER_CREATED" | "USER_UPDATED" | "TOKEN_CREATED" | "TOKEN_REVOKED";
         /**
          * AuditLogResponse
          * @description 監査ログ1件の応答。
@@ -1503,6 +1735,289 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentProcessResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_ledger_api_v1_exports_ledger_csv_get: {
+        parameters: {
+            query?: {
+                /** @description 発行日がこの日以降（YYYY-MM-DD） */
+                date_from?: string | null;
+                /** @description 発行日がこの日以前（YYYY-MM-DD） */
+                date_to?: string | null;
+                /** @description 文書種別 */
+                document_type?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description BOM 付き UTF-8 の CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_zip_api_v1_exports_approved_zip_get: {
+        parameters: {
+            query?: {
+                /** @description 発行日がこの日以降（YYYY-MM-DD） */
+                date_from?: string | null;
+                /** @description 発行日がこの日以前（YYYY-MM-DD） */
+                date_to?: string | null;
+                /** @description 文書種別 */
+                document_type?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description <文書種別>/<標準ファイル名> の ZIP */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_approved_api_v1_approved_get: {
+        parameters: {
+            query?: {
+                /** @description 発行日がこの日以降 */
+                date_from?: string | null;
+                /** @description 発行日がこの日以前 */
+                date_to?: string | null;
+                document_type?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovedDocumentResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_approved_api_v1_approved__document_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovedDocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_approved_file_api_v1_approved__document_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/tiff": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tokens_api_v1_api_tokens_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_token_api_v1_api_tokens_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApiTokenCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_token_api_v1_api_tokens__token_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiTokenResponse"];
                 };
             };
             /** @description Validation Error */

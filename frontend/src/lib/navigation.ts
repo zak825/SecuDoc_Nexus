@@ -33,6 +33,13 @@ export const MENU_ITEMS: readonly MenuItem[] = [
     ready: true,
   },
   {
+    href: "/exports",
+    label: "出力",
+    description: "承認済み文書の文書台帳（CSV）と、文書種別ごとにまとめた ZIP をダウンロードします。",
+    roles: ["APPROVER", "ADMIN"],
+    ready: true,
+  },
+  {
     href: "/admin/users",
     label: "利用者管理",
     description: "利用者の作成・権限の変更・無効化・パスワードの初期化を行います。",

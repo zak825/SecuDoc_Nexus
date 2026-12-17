@@ -228,7 +228,11 @@ def _process(storage: Path) -> tuple[DocumentPipelineService, str, Path]:
     return pipeline, response.document_id, Path(response.destination_path)
 
 
-def test_approve_moves_file_to_approved_with_standard_name(storage: Path) -> None:
+def test_approve_moves_file_to_approved_with_standard_name(
+    storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 移動そのものの確認のため、PDF プロパティの書き込み（P2-07）は止めてバイト列を比べる。
+    monkeypatch.setattr(pipeline_service.settings, "WRITE_PDF_METADATA", False)
     pipeline, document_id, source = _process(storage)
 
     new_path = asyncio.run(
@@ -357,3 +361,62 @@ def test_p1_09_style_errors_are_fixed_or_sent_to_review() -> None:
     assert result.status == DocumentStatus.NEEDS_REVIEW
     assert result.field_checks is not None
     assert result.field_checks["recipient"].truncated is True
+
+
+
+# --- P2-07：承認した PDF のプロパティへのメタデータ書き込み ---
+
+from pypdf import PdfReader  # noqa: E402
+
+from app.services import pdf_metadata  # noqa: E402
+
+
+def test_approve_writes_metadata_to_pdf_properties(storage: Path) -> None:
+    pipeline, document_id, source = _process(storage)
+
+    new_path = asyncio.run(
+        pipeline.approve_and_move_document(document_id, "scan.pdf", source.as_posix(), approved_metadata())
+    )
+
+    reader = PdfReader(new_path)
+    info = reader.metadata
+    assert info is not None
+    assert info["/Subject"] == "通知書"
+    assert info["/Author"] == "○○市"
+    assert info["/SecuDocDocumentId"] == document_id
+    assert info["/SecuDocIssueDate"] == "2026-04-01"
+    assert "文書番号 市総第12号" in info["/Keywords"]
+    assert len(reader.pages) == 1
+    # 一時ファイルは残さない。
+    assert [path.name for path in Path(new_path).parent.iterdir()] == [Path(new_path).name]
+
+
+def test_metadata_failure_does_not_block_approval(
+    storage: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: object) -> None:
+        raise ValueError("壊れた PDF")
+
+    monkeypatch.setattr(pipeline_service, "write_pdf_metadata", broken)
+    pipeline, document_id, source = _process(storage)
+
+    new_path = asyncio.run(
+        pipeline.approve_and_move_document(document_id, "scan.pdf", source.as_posix(), approved_metadata())
+    )
+
+    assert Path(new_path).read_bytes() == FILE_BYTES
+    assert not source.exists()
+
+
+def test_write_pdf_metadata_keeps_original_when_pdf_is_broken(tmp_path: Path) -> None:
+    folder = tmp_path / "pdf"
+    folder.mkdir()
+    broken = folder / "broken.pdf"
+    content = b"%PDF-1.7 not really a pdf"
+    broken.write_bytes(content)
+
+    with pytest.raises(Exception):
+        pdf_metadata.write_pdf_metadata(broken, approved_metadata(), "doc-1")
+
+    assert broken.read_bytes() == content
+    assert sorted(path.name for path in folder.iterdir()) == ["broken.pdf"]
