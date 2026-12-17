@@ -133,8 +133,10 @@ def apply_scan_effect(image: Image.Image, seed: str) -> Image.Image:
     paper = Image.new("L", blurred.size, color=rng.randint(232, 244))
     # 白い部分を紙の地色に寄せる（文字の黒はそのまま）。
     darkened = Image.composite(blurred, paper, blurred.point(lambda v: 255 if v < 200 else 0))
-    noise = Image.effect_noise(blurred.size, rng.uniform(18.0, 28.0))
-    return Image.blend(darkened, noise, 0.06)
+    # ノイズも同じ乱数から作り、再生成しても同じ画像になるようにする。
+    width, height = blurred.size
+    noise = Image.frombytes("L", (width, height), rng.randbytes(width * height))
+    return Image.blend(darkened, noise, 0.05)
 
 
 def save_document(image: Image.Image, path: Path) -> None:

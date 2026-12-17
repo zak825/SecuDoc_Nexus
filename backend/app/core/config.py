@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -42,6 +43,16 @@ class Settings(BaseSettings):
     OLLAMA_KEEP_ALIVE: str = "30m"
     # 1件あたりの解析時間の上限（秒）。超えたら FAILED にする。
     PROCESS_TIMEOUT_SEC: int = Field(default=300, ge=1)
+    # SLM の出力形式。"schema"：JSON Schema を渡す structured outputs（文書種別を enum で縛る）／
+    # "json"：JSON モードだけ（比較用）。
+    OLLAMA_OUTPUT_FORMAT: Literal["schema", "json"] = "schema"
+    # SLM に抽出させる項目。"rules"：発行日と文書番号は正規表現で取り、SLM には文書種別・差出人・宛先の
+    # 3項目だけを出させる（出力時間を削る）／"full"：5項目すべてを SLM に出させ、正規表現の値と突き合わせる。
+    SLM_FIELDS_MODE: Literal["rules", "full"] = "rules"
+    # SLM に渡す OCR テキストの冒頭と末尾の文字数。公文書は冒頭に番号・日付・宛先・差出人が、
+    # 契約書は末尾に締結日と当事者があるため、両方を渡す。合計以下の長さなら全文を渡す。
+    OCR_HEAD_CHARS: int = Field(default=600, ge=100, le=8000)
+    OCR_TAIL_CHARS: int = Field(default=300, ge=0, le=8000)
 
     STORAGE_BASE_DIR: str = "./storage"
     CONFIDENCE_THRESHOLD: float = 0.85
