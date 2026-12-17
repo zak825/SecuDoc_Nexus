@@ -44,14 +44,21 @@ export const MENU_ITEMS: readonly MenuItem[] = [
     label: "利用者管理",
     description: "利用者の作成・権限の変更・無効化・パスワードの初期化を行います。",
     roles: ["ADMIN"],
-    ready: false,
+    ready: true,
   },
   {
     href: "/admin/audit-logs",
     label: "監査ログ",
     description: "誰が・いつ・何をしたか（登録・承認・修正・閲覧）を確認します。",
     roles: ["ADMIN"],
-    ready: false,
+    ready: true,
+  },
+  {
+    href: "/admin/api-tokens",
+    label: "API トークン",
+    description: "外部システム連携用の読み取り専用トークンを発行・失効します。",
+    roles: ["ADMIN"],
+    ready: true,
   },
 ];
 

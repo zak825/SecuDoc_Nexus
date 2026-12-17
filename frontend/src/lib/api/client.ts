@@ -58,3 +58,6 @@ export type MetadataDraft = components["schemas"]["DocumentMetadataDraft"];
 export type FieldCheck = components["schemas"]["FieldCheck"];
 export type DestinationPreview = components["schemas"]["DestinationPreviewResponse"];
 export type BulkApproveResult = components["schemas"]["BulkApproveResponse"];
+export type AuditLogEntry = components["schemas"]["AuditLogResponse"];
+export type AuditAction = components["schemas"]["AuditAction"];
+export type ApiTokenInfo = components["schemas"]["ApiTokenResponse"];

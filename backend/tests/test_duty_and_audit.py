@@ -293,6 +293,11 @@ def test_audit_log_api_filters(client: TestClient) -> None:
 
     by_document = client.get("/api/v1/audit-logs", params={"document_id": first}).json()
     assert {log["action"] for log in by_document} == {"UPLOAD", "EXTRACTED"}
+    # 画面で読めるよう、操作者の表示名と文書のファイル名を添える（AI 抽出はシステム処理なので null）。
+    names = {log["action"]: log["actor_name"] for log in by_document}
+    assert names == {"UPLOAD": "registrar", "EXTRACTED": None}
+    assert {log["document_filename"] for log in by_document} == {"scan.pdf"}
+    assert all(log["created_at"].endswith(("+00:00", "Z")) for log in by_document)
 
     uploads = client.get("/api/v1/audit-logs", params={"action": "UPLOAD"}).json()
     assert len(uploads) == 2

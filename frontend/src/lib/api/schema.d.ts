@@ -678,9 +678,19 @@ export interface components {
             id: number;
             /** Actor Id */
             actor_id?: string | null;
+            /**
+             * Actor Name
+             * @description 操作した利用者の表示名（システム処理・API トークンは null）
+             */
+            actor_name?: string | null;
             action: components["schemas"]["AuditAction"];
             /** Document Id */
             document_id?: string | null;
+            /**
+             * Document Filename
+             * @description 対象文書のファイル名
+             */
+            document_filename?: string | null;
             /** Detail */
             detail?: {
                 [key: string]: unknown;
