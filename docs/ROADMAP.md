@@ -245,6 +245,10 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - API トークンの発行と失効。
 
 ### [ ] P2-09 ローカル OCR エンジン（12h）
+- **実装完了・Azure VM での実測待ち（2026-12-17、実績 約2h）。** `ocr-local/`（FastAPI：`POST /ocr`・`GET /health`、PDF は pypdfium2 4.30 で画像化、TIFF は複数ページ対応、1件ずつ処理、ページごとの時間と最大メモリをログに出す）と、バックエンドの `LocalOcrEngine`（`OCR_ENGINE=local`、httpx で `OCR_LOCAL_URL` を呼ぶ）を実装。Dockerfile はビルド対象で YomiToku（既定・CPU 版 PyTorch）と Tesseract（jpn）を選ぶ。
+- 実物の YomiToku 0.16.3 で確認したこと：(1) 請求書 dummy_02 を正しく読めた。(2) YomiToku の読み順は段組みを左の列から読むため、右寄せで冒頭にある題名・請求番号・請求日・差出人が末尾に回る。冒頭＋末尾のトリミング（P2-02）で落ちる恐れがあるため、上から下へ並べ直す処理を既定にした（`OCR_LOCAL_READING_ORDER`）。(3) huggingface_hub 2.x は `HF_HUB_OFFLINE=1` のときキャッシュ済みでも失敗するため、重みをビルド時に `/opt/models/yomitoku` へ保存して直接読ませ、オフラインで動くことをビルド中に確かめる。
+- 参考値（手元の Windows PC・CPU、200dpi・1654×2339）：1ページ 12.4 秒。初回のモデル読み込みは重みの取得込みで約7分（イメージではビルド時に済ませる）。メモリ使用量と、Ollama と同時に 16GB に収まるかは Azure VM で `ocr-local/README.md` の手順で測る。
+- ライセンス：YomiToku は CC BY-NC-SA 4.0（非商用）。展示・ポートフォリオでは YomiToku、製品化する場合は Tesseract 構成（Apache 2.0）を使う。
 - `ocr-local/` に YomiToku を包んだ小さな FastAPI サービスを作り、別コンテナにする。`LocalOcrEngine` はそこを httpx で呼ぶ。
 - PDF の画像化には pypdfium2 を使う（poppler 不要）。モデルの重みはイメージのビルド時に取得し、実行時にはネットワークへ出ない。
 - 実測：CPU で1ページあたりの時間とメモリ使用量を測る。Ollama と同時に動かして 16GB に収まらなければ、ローカル OCR 構成の推奨メモリを 32GB として動作要件に書く。

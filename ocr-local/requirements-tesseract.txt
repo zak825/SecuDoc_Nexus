@@ -1,0 +1,3 @@
+-r requirements.txt
+# Tesseract（Apache 2.0）。OS に tesseract-ocr と tesseract-ocr-jpn が必要
+pytesseract==0.3.13

@@ -1,0 +1,9 @@
+# ローカル OCR サービス（共通）。pypdfium2 は YomiToku が固定している版に合わせる。
+fastapi>=0.115.0
+uvicorn>=0.32.0
+python-multipart>=0.0.9
+pillow>=10.0
+numpy>=1.26
+pypdfium2==4.30.0
+pydantic-settings>=2.0.0
+pyyaml>=6.0

@@ -25,8 +25,12 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "公文書自動フォルダ分けAPI"
     API_V1_STR: str = "/api/v1"
 
-    # OCR エンジンの選択: "azure" / "fake"（開発・テスト専用）/ "local"（Phase 2 で実装）。
+    # OCR エンジンの選択: "azure"（Private Endpoint 経由の Document Intelligence）/
+    # "local"（ocr-local コンテナの YomiToku・Tesseract）/ "fake"（開発・テスト専用）。
     OCR_ENGINE: str = "azure"
+    # ローカル OCR サービス（ocr-local）の URL と待ち時間（秒）。待ち時間は PROCESS_TIMEOUT_SEC より短くする。
+    OCR_LOCAL_URL: str = "http://localhost:8090"
+    OCR_LOCAL_TIMEOUT_SEC: float = Field(default=240, gt=0)
 
     AZURE_DOC_INTELLIGENCE_ENDPOINT: str = ""
     AZURE_DOC_INTELLIGENCE_KEY: str = ""

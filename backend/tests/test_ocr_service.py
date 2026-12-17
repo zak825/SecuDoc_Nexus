@@ -60,9 +60,13 @@ def test_factory_ignores_case_and_spaces() -> None:
     assert isinstance(get_ocr_engine("  AZURE "), AzureDocumentIntelligenceEngine)
 
 
-def test_factory_reports_local_as_phase2() -> None:
-    with pytest.raises(OCRConfigurationError, match="未対応"):
-        get_ocr_engine("local")
+def test_factory_returns_local_engine() -> None:
+    assert isinstance(get_ocr_engine("local"), LocalOcrEngine)
+
+
+def test_factory_rejects_unknown_engine() -> None:
+    with pytest.raises(OCRConfigurationError, match="不明"):
+        get_ocr_engine("cloud-ocr")
 
 
 def test_factory_returns_fake_engine_outside_production(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,11 +171,80 @@ def test_pipeline_uses_engine_selected_by_setting(
 def test_pipeline_records_failed_when_engine_misconfigured(
     storage: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(settings, "OCR_ENGINE", "local")
+    monkeypatch.setattr(settings, "OCR_ENGINE", "unknown-engine")
     pipeline = DocumentPipelineService(slm_service=FakeSlm(GOOD_RAW))
 
     response = asyncio.run(process(pipeline, PDF_BYTES, "scan.pdf", "application/pdf"))
 
     assert response.status == DocumentStatus.FAILED
     assert Path(response.destination_path).parent == storage / "QUARANTINE"
+    assert response.error_message == OCR_FAILED_MESSAGE
+
+
+
+# --- LocalOcrEngine（P2-09：ocr-local コンテナを呼ぶ） ---
+
+import httpx  # noqa: E402
+
+from app.services.ocr_service import LocalOcrEngine, LocalOcrServiceError  # noqa: E402
+
+
+def run_local(handler, file_bytes: bytes = PDF_BYTES, content_type: str = "application/pdf") -> str:  # type: ignore[no-untyped-def]
+    async def _run() -> str:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await LocalOcrEngine(client=client).extract_text(file_bytes, content_type)
+
+    return asyncio.run(_run())
+
+
+def test_local_engine_posts_file_and_returns_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "OCR_LOCAL_URL", "http://ocr-local:8080/")
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = request.content
+        return httpx.Response(200, json={"text": " み総第123号\n令和8年4月1日 ", "pages": 1, "engine": "yomitoku", "elapsed_sec": 1.2})
+
+    text = run_local(handler, content_type="image/png", file_bytes=b"PNG fake")
+
+    assert text == "み総第123号\n令和8年4月1日"
+    assert seen["url"] == "http://ocr-local:8080/ocr"
+    assert b'filename="document.png"' in seen["body"]  # type: ignore[operator]
+    assert b"image/png" in seen["body"]  # type: ignore[operator]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500, json={"detail": "OCR に失敗しました。"}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"pages": 1}),
+    ],
+)
+def test_local_engine_raises_on_error_responses(response: httpx.Response) -> None:
+    with pytest.raises(LocalOcrServiceError):
+        run_local(lambda request: response)
+
+
+def test_local_engine_raises_on_connection_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(httpx.ConnectError):
+        run_local(handler)
+
+
+def test_pipeline_records_failed_when_local_ocr_is_down(storage: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    async def _run():  # type: ignore[no-untyped-def]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            pipeline = DocumentPipelineService(ocr_engine=LocalOcrEngine(client=client), slm_service=FakeSlm(GOOD_RAW))
+            return await process(pipeline, PDF_BYTES, "scan.pdf", "application/pdf")
+
+    response = asyncio.run(_run())
+
+    assert response.status == DocumentStatus.FAILED
     assert response.error_message == OCR_FAILED_MESSAGE
