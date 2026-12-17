@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# env（.env.example 以外）
+.env
+.env.*
+!.env.example
+
+# logs
+npm-debug.log*

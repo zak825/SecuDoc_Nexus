@@ -2,14 +2,18 @@
 
 使い方:
     python -m app.cli create-admin --username admin [--display-name 管理者]
+    python -m app.cli export-openapi --output ../frontend/openapi.json
 
-パスワードは対話入力（画面に表示しない）。作った管理者は初回ログイン時にパスワード変更を求められない。
+create-admin のパスワードは対話入力（画面に表示しない）。作った管理者は初回ログイン時にパスワード変更を求められない。
+export-openapi は FastAPI の OpenAPI スキーマを JSON に書き出す（フロントエンドの型生成に使う。サーバーは起動しない）。
 """
 
 import argparse
 import getpass
+import json
 import sys
-from typing import Callable, Optional, Sequence
+from pathlib import Path
+from typing import Any, Callable, Optional, Sequence
 
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -58,6 +62,21 @@ def prompt_new_password(prompt: Callable[[str], str] = getpass.getpass) -> str:
     return first
 
 
+def build_openapi_schema() -> dict[str, Any]:
+    """アプリの OpenAPI スキーマを作る（DB や Ollama には接続しない）。"""
+    from app.main import app
+
+    return app.openapi()
+
+
+def export_openapi(output: Path) -> Path:
+    """OpenAPI スキーマを UTF-8 の JSON で書き出し、書き出したパスを返す。"""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(build_openapi_schema(), ensure_ascii=False, indent=2)
+    output.write_text(text + "\n", encoding="utf-8")
+    return output
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """コマンドラインの入口。終了コードを返す。"""
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="SecuDoc_Nexus 管理コマンド")
@@ -65,7 +84,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     create = subcommands.add_parser("create-admin", help="管理者を作る（パスワードは対話入力）")
     create.add_argument("--username", required=True)
     create.add_argument("--display-name", default="管理者")
+    export = subcommands.add_parser("export-openapi", help="OpenAPI スキーマを JSON に書き出す")
+    export.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "export-openapi":
+        path = export_openapi(args.output)
+        print(f"OpenAPI スキーマを書き出しました: {path}")
+        return 0
 
     try:
         password = prompt_new_password()

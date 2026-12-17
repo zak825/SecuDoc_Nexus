@@ -211,7 +211,8 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - `POST /approve-bulk`：対象は AWAITING_APPROVAL のみ。職務分離は1件ずつ判定し、結果を成功と失敗の一覧で返す。
 - `GET /health`、`GET /system/info`。
 
-### [ ] P2-04 Next.js 基盤とログイン画面（10h）
+### [x] P2-04 Next.js 基盤とログイン画面（10h）
+- **完了：2026-12-17（実績 約1.5h）。Next.js 16.5・React 19.3・Tailwind CSS 4.3（`@theme` でパレットのトークンだけを定義し、既定の色は無効化）・TypeScript 5.9 strict・ESLint 10（`any` 禁止）。型は `python -m app.cli export-openapi` → `npm run gen:api`（openapi-typescript）で生成し、openapi-fetch で呼ぶ（GET 以外は CSRF ヘッダーを自動付与）。開発時だけ `next.config.ts` の rewrites で `/api` を FastAPI に転送。画面：ログイン（`next` は同一オリジンの相対パスだけ許可）、初回パスワード変更（変更まで他画面に進めない）、共通ヘッダー（利用者名・権限・パスワード変更・ログアウト）、権限別メニュー（未実装の画面は「準備中」として表示し、P2-05・P2-08 で有効にする）、フッターに `/system/info`。Web フォントは使わず、Next.js の利用統計は無効化。lint・typecheck・build が通り、実際のバックエンドと結合してログイン→トップ、初回ログイン→パスワード変更画面への誘導をヘッドレス Chrome で確認した。TypeScript は eslint-config-next と openapi-typescript の対応範囲のため 7 系ではなく 5.9 系。**
 - `frontend/` に Next.js（App Router・TypeScript strict・`output: "standalone"`）と Tailwind CSS を導入する。色は `docs/design/color-palette.md` のトークンだけを theme に定義し、それ以外の色は使わない。
 - API は、ブラウザから同一オリジンの `/api` を呼ぶ構成に限る（開発時は `next.config` の rewrites で FastAPI に転送）。サーバー側の fetch や Server Actions から認証付き API を呼ばない。
 - API の型は `openapi-typescript` で FastAPI の OpenAPI から生成する。

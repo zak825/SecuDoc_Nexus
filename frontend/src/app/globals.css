@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+/*
+ * 色は docs/design/color-palette.md のトークンだけを使う。
+ * Tailwind の既定の色（gray・red など）はすべて無効にし、パレット外の色をクラスで書けないようにする。
+ * 金（accent-gold）は装飾専用で、文字色・ボタン・ステータス表示には使わない。
+ */
+@theme {
+  --color-*: initial;
+
+  /* Brand */
+  --color-primary: #223a6a;
+  --color-accent-gold: #c9a23f;
+  --color-accent-gold-text: #8a6d1f;
+  --color-bg: #f8f9fa;
+  --color-text: #1b2433;
+  --color-on-primary: #ffffff;
+
+  /* Status: APPROVED */
+  --color-approved: #2a9d8f;
+  --color-approved-strong: #1f7a70;
+  --color-approved-bg: #ddf1ee;
+  --color-approved-on-bg: #14534b;
+
+  /* Status: NEEDS_REVIEW */
+  --color-review: #d9732b;
+  --color-review-text: #9a4a16;
+  --color-review-bg: #fbe7d9;
+  --color-review-on-bg: #8a3f12;
+
+  /* Status: FAILED */
+  --color-failed: #c2453d;
+  --color-failed-bg: #f7e0de;
+  --color-failed-on-bg: #6e1f1a;
+
+  /* 閉域で動かすため Web フォントは読み込まず、OS の日本語フォントを使う。 */
+  --font-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", "Noto Sans JP",
+    "Noto Sans CJK JP", "Yu Gothic UI", Meiryo, sans-serif;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  body {
+    min-height: 100dvh;
+    font-family: var(--font-sans);
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}

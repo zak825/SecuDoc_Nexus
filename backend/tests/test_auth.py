@@ -1,6 +1,8 @@
 """認証（ログイン・ロック・CSRF・初回パスワード変更）と利用者管理のテスト。"""
 
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import jwt
 import pytest
@@ -371,3 +373,18 @@ def test_cli_password_prompt_must_match() -> None:
     answers = iter(["pass-one-123456", "pass-two-123456"])
     with pytest.raises(cli.CliError):
         cli.prompt_new_password(lambda _: next(answers))
+
+
+# --- export-openapi（P2-04：フロントエンドの型生成用） ---
+
+
+def test_export_openapi_writes_schema_with_document_and_auth_paths(tmp_path: Path) -> None:
+    output = tmp_path / "nested" / "openapi.json"
+
+    assert cli.main(["export-openapi", "--output", str(output)]) == 0
+
+    schema = json.loads(output.read_text(encoding="utf-8"))
+    assert schema["info"]["version"] == "0.3.0"
+    for path in ("/api/v1/auth/login", "/api/v1/auth/me", "/api/v1/documents/approve-bulk", "/health"):
+        assert path in schema["paths"]
+    assert "FieldCheck" in schema["components"]["schemas"]
