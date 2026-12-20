@@ -1,6 +1,6 @@
 # SecuDoc_Nexus 実装ロードマップ
 
-- 作成日：2026-12-05（GitHub main の状態をもとに作成）／最終更新：2026-12-17（P1-00〜P1-08 の完了記録と、P2-01〜P2-12 の実装結果を反映。P2-02・P2-09・P2-12 の Azure VM での検証と、P2-13 は未実施）
+- 作成日：2026-12-05（GitHub main の状態をもとに作成）／最終更新：2026-12-17（P1-00〜P1-08 の完了記録と、P2-01〜P2-12 の実装結果を反映。検証一覧 V-01〜V-11 を追加。P2-02 の判定 (c) の扱いと、Azure SDK 移行の見送りを決定。GPU 検証機を GeForce RTX 4060 に確定）
 - 使い方：Claude Code には「P1-03 をやって」のようにタスクIDで指示する。着手時に該当タスクを読み、完了したら `[ ]` を `[x]` にして完了日と実績時間を書き込む。
 - 見積の前提：平時 1日2.5h、冬休み 1日7.5h（12/31〜1/2 は休み）。
 
@@ -84,6 +84,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 ### [x] P1-03 OCR アダプタ化（持ち越し・3h）
 - **完了：2026-12-05（実績 0.5h）。OcrEngine・Azure 実装・OCR_ENGINE での切り替えは実装済みだった。FakeOcrEngine と APP_ENV を追加し、ファクトリ名を get_ocr_engine に統一、OLLAMA_MODEL の既定値を修正。SDK の移行は実機の Azure で確認できないため見送り（P1-09 の実機確認後に再検討）。**
+- 【2026-12-17 決定】SDK の移行（`azure-ai-formrecognizer` → `azure-ai-documentintelligence`）は展示後まで見送る。現行の SDK で実機の動作を確認済みのため（P1-09）。
 - `ocr_service.py` に抽象クラス `OcrEngine.extract_text(file_bytes: bytes, content_type: str) -> str` を定義する。
 - 既存の処理を `AzureDocumentIntelligenceEngine` として切り出す。可能なら SDK を `azure-ai-formrecognizer` から後継の `azure-ai-documentintelligence` に移行する（1時間で終わらなければ見送り）。
 - `FakeOcrEngine` を作る。固定テキストを返し、開発とテスト専用。`APP_ENV=production` では選べないようにする。
@@ -199,6 +200,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
   - 文書番号（「第◯号」など）と発行日（和暦・西暦）は正規表現で抽出し、SLM には文書種別・差出人・宛先の3項目だけを出させる（出力時間を約半分に）。
 - 【確信度の改善（P1-09 で全件 1.0 になった問題への対応）】
   - `validation_service` で項目ごとの判定 `field_checks` を作り、API で返す。判定内容は次の3つ：(a) 値が OCR テキストに含まれるか、(b) 値を含む OCR の行から敬称を除いた文字列が値より長くないか（途中で切れた疑い）、(c) 正規表現の抽出値と SLM の値が一致するか。
+  - 仕様の読み替え（2026-12-17 承認）：判定 (c)「正規表現の値と SLM の値の一致」は、SLM が3項目だけを出す既定の rules モードでは比べる値が無いため判定しない（null）。5項目を出させる `SLM_FIELDS_MODE=full` のときだけ判定する。代わりに、発行日と文書番号の誤りを見逃していないかを評価結果で確かめる（V-05）。
   - `confidence_score` は `field_checks` の結果を反映して算出し、疑いのある項目があれば閾値未満になるように重み付けする。
   - `field_checks` は2画面 UI で疑わしい項目を強調表示するのにも使う。
   - 完了条件：評価セットで、誤りのある項目を含む文書のうち確信度が閾値未満になった割合を測り、結果を記録する。
@@ -287,6 +289,73 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
   - 精度評価スクリプト（P2-01）で処理時間を測り、CPU 構成（Azure VM）と比べること。
 - 作業時間の上限は4時間。超えたら打ち切り、CPU 構成の実測値と「GPU ありの場合の想定」を資料で示す。その場合、P2-11 は「GPU 対応は未検証」と明記する。
 - WSL2 は検証環境であり、正式な対応環境（Ubuntu 22.04/24.04＋Docker）は変えない。資料には「GPU 搭載 Windows PC の WSL2 で実測」と環境を明記する。
+
+### 検証一覧（V-01〜V-11、2026-12-17 整理）
+
+- Phase 2 の実装で、実物や実機ではまだ確かめていない項目の一覧。完了済み（`[x]`）のタスクの分も含む。
+- Claude Code には「V-01 をやって」のように指示する。【手作業】は利用者が行い、結果（日付・環境・数値）を該当項目に書き込む。
+- 対応するタスク：V-05 が済んだら P2-02、V-06 が済んだら P2-09、V-08 が済んだら P2-12、V-09 が済んだら P2-13 を `[x]` にする。
+- 時間はすべて想定値。合計は約17h。
+
+**A. 着手前の修正（Claude Code）**
+
+- [ ] V-01 Linux で失敗するテストの修正（P2-12・0.2h）
+  - 現象：`backend/tests/test_install_script.py` の `test_offline_package_round_trip` が Linux で失敗する（2026-12-17、508件中1件）。テスト用にコピーした `build-offline-package.sh` に実行権限が無いため。配布スクリプト自体の権限は正しい。
+  - 対応：`builder.write_bytes(...)` の直後に `builder.chmod(0o755)` を足す。
+  - 完了条件：Linux（WSL2 の Ubuntu など）で `pytest` がすべて通る。
+- [ ] V-02 Compose 環境で評価を動かす手順（P2-01・1h）
+  - 現象：`eval` は backend のイメージに含まれず、Ollama と ocr-local はホストに公開していないため、`eval/README.md` のコマンドは Compose 環境ではそのまま動かない。
+  - 対応：Ollama のポートは公開せず、`eval/` を一時的にマウントした backend のコンテナで動かす手順を `eval/README.md` に書く。下のコマンドは未実行のため、動作を確かめて直す。
+  - 完了条件：`--only dummy_01_notice.pdf` を付けた1件の評価で CSV が出る（V-03 の環境で確認）。
+
+    ```bash
+    cd deploy && mkdir -p eval-results && chmod 777 eval-results
+    docker compose run --rm --no-deps \
+      -v "$PWD/../backend/eval:/app/eval:ro" -v "$PWD/eval-results:/results" \
+      backend python -m eval.run --output-dir /results --label llama3-rules-schema
+    ```
+
+**B. Azure VM・オンライン状態【手作業】**
+
+- [ ] V-03 Compose 一式を実物の Ollama で動かす（P2-10・1.5h）
+  - 準備：P1-09 で立てた Ollama のコンテナを止める（メモリを取り合うため）。画面は SSH のポート転送で開き、NSG で 443 は開けない。
+  - 確認：`install.sh` の後に全サービスが healthy になること。ダミー文書3件で、登録→抽出→確認・修正→承認→CSV・ZIP 出力→監査ログまで通ること。テストは SQLite だけで動いているため、一覧・監査ログの絞り込み・一括承認・出力が PostgreSQL で動くこと。
+- [ ] V-04 Phase 1 の実機確認の残り（P1-03・P1-08、0.5h）
+  - 確認：処理後に `docker compose exec ollama ollama ps` で、文脈長が 4096、保持時間が約30分になっていること。処理中に `docker compose restart backend` をしても、PENDING の文書が自動で処理されること。`docker compose stop ocr-local` の状態で登録すると FAILED になり、起動し直して再処理すると成功すること。
+- [ ] V-05 抽出精度と速度の計測（P2-01・P2-02、約2.5h。大半は待ち時間）
+  - 条件：`eval/README.md` の5条件（既定・JSON モード・5項目すべて SLM・Qwen・トリミング 400＋200）。OCR は V-03 の構成（既定はローカル OCR）のまま使う。1条件は25件×約68秒で約28分（P1-09 の Document Intelligence 構成の実測から計算。OCR の方式で変わる）。Qwen は `.env` の `OLLAMA_MODEL` を変えて `install.sh` を再実行し、取得しておく。
+  - 記録：項目別の正答率、`slm_retry_rate`（schema と json）、`error_docs_below_threshold`、`ocr_sec`・`slm_sec`・`total_sec`。実行条件（モデル・OCR・CPU）と、モデル選定の根拠を添えて `docs/eval-results.md` に残す。
+  - 判定 (c) の代わりの確認：発行日か文書番号が誤っているのに `suspicious_fields` に出ていない文書を数える。1件でもあれば、正規表現の修正か確認方法の追加を検討する。
+  - 打ち切り：4時間を超えたら、既定・JSON モード・Qwen の3条件に絞る。
+- [ ] V-06 ローカル OCR の実測（P2-09・1h）
+  - 確認：1ページの時間と最大メモリ。Ollama と同時に動かして 16GB に収まるか（`docker stats`）。収まらなければ、ローカル OCR 構成の推奨メモリを 32GB とする。
+  - 評価用の PDF はすべて1ページのため、複数ページの PDF も試す。OCR は240秒（`OCR_LOCAL_TIMEOUT_SEC`）、全体は300秒（`PROCESS_TIMEOUT_SEC`）で打ち切られるので、処理できるページ数の目安を動作要件（P3-02）に書く。
+- [ ] V-07 Azure 構成の閉域確認（P2-10・1h）
+  - 背景：`--ocr azure` では `compose.azure.yml` が backend に外向きの経路を足すため、インターネットの遮断は NSG だけが担う。
+  - 確認：NSG の送信規則でサービスタグ Internet 宛てを拒否した状態で、Document Intelligence による抽出が成功し、backend のコンテナからインターネット（例：`https://example.com`）に接続できないこと。
+
+**C. Azure VM・外向き通信を遮断【手作業】**
+
+- [ ] V-08 オフライン導入（P2-12・3h）
+  - 準備：外向き通信ができる状態で実物のパッケージを作る。作成中は中身と完成品の tar が同時に置かれるため、空き容量は 40GB 程度を見込む（想定値）。先に `df -h` で確かめる。
+  - 確認：NSG でインターネット宛てを拒否し、イメージもボリュームも無い環境で `install.sh --offline` が完了すること。V-03 と同じ流れが通ること。
+  - 打ち切り：容量や時間が足りなければ、`--ocr-target tesseract` の小さいパッケージで導入の流れを確かめる。
+
+**D. 自宅 PC の WSL2【手作業】**
+
+- [ ] V-09 GPU 検証（P2-13・P2-11、上限4h）
+  - 準備：手元の PC では Ollama のイメージ（3.3GB）の取得に失敗している。再び失敗する場合は、Azure VM で `docker save` したファイルを転送して `docker load` する。
+  - 確認：P2-13 の確認項目に加え、`ollama ps` の PROCESSOR が 100% GPU であること（画面の「GPU 使用中」は、モデルの一部だけが GPU に載っている場合にも表示される）。Ollama と ocr-local が同じ GPU を使うため、`nvidia-smi` で VRAM の使用量を記録する。
+  - VRAM の見込み（想定値）：8B の 4bit モデルは文脈長 4096 で約6GB を使う。残りの約2GB を Windows の画面表示と YomiToku（公式の目安は「8GB 未満」）で分け合うため、RTX 4060 の 8GB では両方を GPU に載せきれない恐れがある。
+  - 判断：`ollama ps` が 100% GPU にならない、または ocr-local が CUDA のメモリ不足で失敗する場合は、`compose.gpu.yml` の ocr-local の `OCR_LOCAL_DEVICE` を `cpu` に変えて `docker compose up -d` で起動し直し、SLM だけを GPU で動かして測る。どちらの構成で測ったかを結果に書く。
+  - 結果の使い道：推奨構成（NFR-05 の「VRAM 8GB 以上」）の裏付けにする。両方が載らなければ、推奨構成の書き方を P3-02 で直す。
+
+**E. ブラウザでの確認【手作業】（V-03 の環境でまとめて行える）**
+
+- [ ] V-10 画面の確認（P2-05〜P2-08・2h）
+  - 画面には自動テストが無い。登録担当・承認者・管理者の3つの権限で、一括承認、PDF と画像のプレビュー、疑わしい項目の強調、自分で登録した文書を承認できないこと、CSV を Excel・ZIP をエクスプローラーで開いて文字化けしないこと、失効した API トークンが使えないことを確かめる。
+- [ ] V-11 HTTPS の入口（P2-10・0.5h）
+  - 確認：ルート証明書を登録した PC で警告が出ないこと。`--site-address` に IP アドレスを指定して開けること。IP では証明書を選べず接続に失敗する懸念がある（未確認）。失敗したら Caddyfile の `default_sni` の設定で直すか、ホスト名での利用に限ると手順書に書く。
 
 ---
 
