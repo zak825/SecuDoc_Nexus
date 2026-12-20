@@ -13,7 +13,9 @@
 
 先頭3件（`dummy_01_notice.pdf`・`dummy_02_invoice.pdf`・`dummy_03_contract.pdf`）は、P1-09 で使ったダミー文書と同じ内容・同じ当事者で作り直したもの。
 
-## 実行（backend/ で）
+## 実行（開発環境・backend/ で）
+
+Docker Compose で導入した環境では、次の節「Compose 環境での実行」の手順を使う。
 
 ```bash
 # OCR_ENGINE の OCR と Ollama を使って全件を評価する（.env の設定を使う）
@@ -49,7 +51,44 @@ python -m eval.run --only dummy_01_notice.pdf dummy_03_contract.pdf
 
 詳細 CSV の `suspicious_fields` は、自動判定（`field_checks`）で疑いがあった項目。
 
+## Compose 環境での実行
+
+`eval/` は backend のイメージに含まれず、Ollama と ocr-local はホストに公開していない。ポートは公開せず、
+`eval/` を一時的にマウントした backend のコンテナを Compose のネットワークの中で動かす。
+OCR・モデルなどの設定は、稼働中の backend と同じ `deploy/.env` の値になる。
+
+前提：`install.sh` が完了し、`docker compose ps` で ollama と ocr-local が healthy になっていること。
+
+```bash
+cd deploy
+# 結果の置き場所（コンテナは root 以外の利用者で書き込むため、書き込みを許可する。git には入れない）
+mkdir -p eval-results && chmod 777 eval-results
+
+run_eval() {
+  docker compose run --rm --no-deps -e TZ=JST-9 \
+    -v "$PWD/../backend/eval:/app/eval:ro" -v "$PWD/eval-results:/results" \
+    backend python -m eval.run --output-dir /results "$@"
+}
+
+# まず1件だけ動かして、CSV が出ることを確かめる
+run_eval --only dummy_01_notice.pdf --label smoke
+ls eval-results/
+# 全件
+run_eval --label llama3-rules-schema
+```
+
+- `run_eval` は `deploy/` で、定義したシェルの中だけで使える。`$PWD` を使うので、別の場所に移動すると動かない。
+- 1件目の `slm_sec` にはモデルの読み込み時間が含まれる。CPU と GPU を比べるときは、先に上の1件の評価でモデルを読み込ませておく。
+- 計測中は画面から文書を登録しない（Ollama と ocr-local を取り合い、時間が長く出る）。
+- 全件の評価は CPU 構成で1条件に30分前後かかる。SSH が切れても続くよう、`tmux` の中で実行する。
+- Windows の Git Bash で実行するときは、コンテナ内のパスが書き換えられないよう、先に `export MSYS_NO_PATHCONV=1` を実行する。
+
 ## P2-02 の比較の実行例（Azure VM で）
+
+Compose 環境では、`python -m eval.run` を上の `run_eval` に読み替える。
+別のモデルは、`.env` の `OLLAMA_MODEL` を変えて `install.sh` を再実行し、先に取得しておく。
+取得後は `OLLAMA_MODEL` を元に戻してもう一度 `install.sh` を実行し、モデルは `--model` で切り替える
+（戻し忘れると、`--model` を付けない条件も Qwen で動く）。
 
 ```bash
 # 既定（rules：正規表現＋SLM 3項目、structured outputs、冒頭600＋末尾300文字）

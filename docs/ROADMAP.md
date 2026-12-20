@@ -304,17 +304,11 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
   - 対応：`builder.write_bytes(...)` の直後に `builder.chmod(0o755)` を足す。
   - 完了条件：Linux（WSL2 の Ubuntu など）で `pytest` がすべて通る。
   - **完了：2026-12-21。** Linux コンテナ（Debian 12・Python 3.12、root 以外の利用者）で、修正前は 1件失敗・507件成功、修正後は 508件すべて成功。
-- [ ] V-02 Compose 環境で評価を動かす手順（P2-01・1h）
+- [x] V-02 Compose 環境で評価を動かす手順（P2-01・1h）
   - 現象：`eval` は backend のイメージに含まれず、Ollama と ocr-local はホストに公開していないため、`eval/README.md` のコマンドは Compose 環境ではそのまま動かない。
-  - 対応：Ollama のポートは公開せず、`eval/` を一時的にマウントした backend のコンテナで動かす手順を `eval/README.md` に書く。下のコマンドは未実行のため、動作を確かめて直す。
+  - 対応：Ollama のポートは公開せず、`eval/` を一時的にマウントした backend のコンテナで動かす手順を `eval/README.md` に書く。
   - 完了条件：`--only dummy_01_notice.pdf` を付けた1件の評価で CSV が出る（V-03 の環境で確認）。
-
-    ```bash
-    cd deploy && mkdir -p eval-results && chmod 777 eval-results
-    docker compose run --rm --no-deps \
-      -v "$PWD/../backend/eval:/app/eval:ro" -v "$PWD/eval-results:/results" \
-      backend python -m eval.run --output-dir /results --label llama3-rules-schema
-    ```
+  - **完了：2026-12-21。** 手順は `backend/eval/README.md` の「Compose 環境での実行」（`run_eval`）。V-03 の環境（Azure VM）の代わりに、自宅 PC の Docker Desktop で実物の Ollama と ocr-local（YomiToku・CPU）を Compose で動かし、README のコマンドで詳細と集計の CSV が出ることを確認した。dummy_01 は5項目とも正解（`ocr_sec` 6.06・`slm_sec` 18.15〈モデルの読み込みを含む〉・`total_sec` 24.22、CPU 推論・1件だけの参考値）。Azure VM では V-05 の前に同じ1件を流して確かめる。
 
 **B. Azure VM・オンライン状態【手作業】**
 
@@ -345,7 +339,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 **D. 自宅 PC の WSL2【手作業】**
 
 - [ ] V-09 GPU 検証（P2-13・P2-11、上限4h）
-  - 準備：手元の PC では Ollama のイメージ（3.3GB）の取得に失敗している。再び失敗する場合は、Azure VM で `docker save` したファイルを転送して `docker load` する。
+  - 準備：自宅 PC（RTX 4060）で Ollama のイメージとモデル（`secudoc_ollama` ボリューム）を取得済み、`docker run --gpus all` のコンテナから GPU が見えることも確認済み（2026-12-21）。WSL2 の Ubuntu は未導入。イメージを消して取得に失敗する場合は、Azure VM で `docker save` したファイルを転送して `docker load` する。
   - 確認：P2-13 の確認項目に加え、`ollama ps` の PROCESSOR が 100% GPU であること（画面の「GPU 使用中」は、モデルの一部だけが GPU に載っている場合にも表示される）。Ollama と ocr-local が同じ GPU を使うため、`nvidia-smi` で VRAM の使用量を記録する。
   - VRAM の見込み（想定値）：8B の 4bit モデルは文脈長 4096 で約6GB を使う。残りの約2GB を Windows の画面表示と YomiToku（公式の目安は「8GB 未満」）で分け合うため、RTX 4060 の 8GB では両方を GPU に載せきれない恐れがある。
   - 判断：`ollama ps` が 100% GPU にならない、または ocr-local が CUDA のメモリ不足で失敗する場合は、`compose.gpu.yml` の ocr-local の `OCR_LOCAL_DEVICE` を `cpu` に変えて `docker compose up -d` で起動し直し、SLM だけを GPU で動かして測る。どちらの構成で測ったかを結果に書く。

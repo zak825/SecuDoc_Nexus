@@ -35,7 +35,8 @@ docker build --target yomitoku --build-arg TORCH_INDEX_URL=https://download.pyto
 docker compose --profile local-ocr up -d ocr-local
 docker stats $(docker compose ps -q ocr-local)   # 別ターミナルでメモリ使用量を見る
 docker compose logs -f ocr-local        # 「ページ n を読み取りました: ... sec=.. max_rss_mb=..」が1ページごとの時間と最大メモリ
-cd backend && OCR_ENGINE=local OCR_LOCAL_URL=http://<ocr-local の URL> python -m eval.run --label local-ocr   # 評価セットで ocr_sec を測る
+# 評価セットで ocr_sec を測る（run_eval は backend/eval/README.md の「Compose 環境での実行」で定義する）
+run_eval --label local-ocr
 ```
 
 Ollama と同時に動かして 16GB に収まらない場合は、ローカル OCR 構成の推奨メモリを 32GB として動作要件に書く。

@@ -2,5 +2,7 @@
 .env
 # オフライン導入パッケージの出力
 dist/
+# 精度評価の結果（backend/eval/README.md の「Compose 環境での実行」）
+eval-results/
 *.tar
 *.tar.gz
