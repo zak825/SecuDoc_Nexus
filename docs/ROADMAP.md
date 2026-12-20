@@ -312,20 +312,25 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 **B. Azure VM・オンライン状態【手作業】**
 
-- [ ] V-03 Compose 一式を実物の Ollama で動かす（P2-10・1.5h）
+- [x] V-03 Compose 一式を実物の Ollama で動かす（P2-10・1.5h）
   - 準備：P1-09 で立てた Ollama のコンテナを止める（メモリを取り合うため）。画面は SSH のポート転送で開き、NSG で 443 は開けない。
   - 確認：`install.sh` の後に全サービスが healthy になること。ダミー文書3件で、登録→抽出→確認・修正→承認→CSV・ZIP 出力→監査ログまで通ること。テストは SQLite だけで動いているため、一覧・監査ログの絞り込み・一括承認・出力が PostgreSQL で動くこと。
-  - 見つかった不具合（2026-12-21、修正済み）：Azure VM での初回導入で、`install.sh` が DB の起動完了を待たずにマイグレーションを実行し、接続拒否で止まった。`up --wait` で待つようにし、DB の healthcheck を TCP での確認に変えた。VM での再実行の結果は未確認。
-- [ ] V-04 Phase 1 の実機確認の残り（P1-03・P1-08、0.5h）
+  - 見つかった不具合（2026-12-21、修正済み）：Azure VM での初回導入で、`install.sh` が DB の起動完了を待たずにマイグレーションを実行し、接続拒否で止まった。`up --wait` で待つようにし、DB の healthcheck を TCP での確認に変えた。VM で再実行し、導入が完了することを確認した。
+  - **完了：2026-12-21（利用者が実施、実績時間は未記入）。** Azure VM（`Standard_D4as_v4`、CPU、ローカル OCR＝YomiToku）で全6サービスが healthy になり、28件で登録→抽出→確認・修正→承認・一括承認→CSV・ZIP 出力→監査ログまで動くことを確認した。
+- [x] V-04 Phase 1 の実機確認の残り（P1-03・P1-08、0.5h）
   - 確認：処理後に `docker compose exec ollama ollama ps` で、文脈長が 4096、保持時間が約30分になっていること。処理中に `docker compose restart backend` をしても、PENDING の文書が自動で処理されること。`docker compose stop ocr-local` の状態で登録すると FAILED になり、起動し直して再処理すると成功すること。
+  - **完了：2026-12-21（利用者が実施、実績時間は未記入）。** `ollama ps` は CONTEXT 4096・残り25分（処理の約5分後）。backend の再起動からの復旧と、OCR 停止時の FAILED・再処理も想定どおり動いた。
 - [ ] V-05 抽出精度と速度の計測（P2-01・P2-02、約2.5h。大半は待ち時間）
   - 条件：`eval/README.md` の5条件（既定・JSON モード・5項目すべて SLM・Qwen・トリミング 400＋200）。OCR は V-03 の構成（既定はローカル OCR）のまま使う。1条件は25件×約68秒で約28分（P1-09 の Document Intelligence 構成の実測から計算。OCR の方式で変わる）。Qwen は `.env` の `OLLAMA_MODEL` を変えて `install.sh` を再実行し、取得しておく。
   - 記録：項目別の正答率、`slm_retry_rate`（schema と json）、`error_docs_below_threshold`、`ocr_sec`・`slm_sec`・`total_sec`。実行条件（モデル・OCR・CPU）と、モデル選定の根拠を添えて `docs/eval-results.md` に残す。
   - 判定 (c) の代わりの確認：発行日か文書番号が誤っているのに `suspicious_fields` に出ていない文書を数える。1件でもあれば、正規表現の修正か確認方法の追加を検討する。
   - 打ち切り：4時間を超えたら、既定・JSON モード・Qwen の3条件に絞る。
+  - 途中経過（2026-12-21、Azure VM・CPU・YomiToku、画面から25件を登録）：既定条件は完了し、FAILED は0件。1件あたり平均 53.8 秒・中央値 39.7 秒・最大 120.5 秒（OCR の平均 17.7 秒、SLM の平均 36.1 秒。契約書5件は平均 112.5 秒）。残りは、既定条件の項目別の正答率・リトライ率の集計と、ほかの4条件。
+  - 見つかった問題：dummy_02（請求書）で差出人と宛先が入れ替わったまま、確信度 1.0 で承認待ちになった。`field_checks` は値が OCR にあるかなどを見るだけで、入れ替わりを検出しない。対応は4条件の計測後に決める。
 - [ ] V-06 ローカル OCR の実測（P2-09・1h）
   - 確認：1ページの時間と最大メモリ。Ollama と同時に動かして 16GB に収まるか（`docker stats`）。収まらなければ、ローカル OCR 構成の推奨メモリを 32GB とする。
   - 評価用の PDF はすべて1ページのため、複数ページの PDF も試す。OCR は240秒（`OCR_LOCAL_TIMEOUT_SEC`）、全体は300秒（`PROCESS_TIMEOUT_SEC`）で打ち切られるので、処理できるページ数の目安を動作要件（P3-02）に書く。
+  - 途中経過（2026-12-21、Azure VM・CPU）：1ページ 10.6〜32.2 秒。最大メモリは1件目の 3.6GB から増え、26件目の 5.4GB で頭打ちになった（その後の7件で増加なし）。Ollama（6.4GiB）と合わせて約12GB で、1ページの文書なら 16GB に収まる見込み。残りは複数ページの PDF。
 - [ ] V-07 Azure 構成の閉域確認（P2-10・1h）
   - 背景：`--ocr azure` では `compose.azure.yml` が backend に外向きの経路を足すため、インターネットの遮断は NSG だけが担う。
   - 確認：NSG の送信規則でサービスタグ Internet 宛てを拒否した状態で、Document Intelligence による抽出が成功し、backend のコンテナからインターネット（例：`https://example.com`）に接続できないこと。

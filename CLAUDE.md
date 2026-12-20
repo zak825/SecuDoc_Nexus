@@ -101,4 +101,4 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 | Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 |
 | Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 |
 
-**次に着手するタスク：V-03（【手作業】Compose 一式を Azure VM で動かす。検証一覧は ROADMAP の Phase 2 末尾、V-01・V-02 は完了）。P2-13（GPU 検証・WSL2）は V-09 で行う。Azure VM での作業が P2-02 の計測（backend/eval/README.md）・P2-09 の実測（ocr-local/README.md）・P2-10 の Ollama 実物での起動・P2-12 の外向き遮断環境での導入に残っている**
+**次に着手するタスク：V-05（【手作業】抽出精度と速度の計測。既定条件は計測済みで、残りは4条件。検証一覧は ROADMAP の Phase 2 末尾、V-01〜V-04 は完了）。P2-13（GPU 検証・WSL2）は V-09 で行う。Azure VM での作業が P2-02 の計測（backend/eval/README.md）・P2-09 の実測（ocr-local/README.md）・P2-12 の外向き遮断環境での導入に残っている**
