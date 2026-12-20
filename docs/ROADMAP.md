@@ -299,10 +299,11 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 
 **A. 着手前の修正（Claude Code）**
 
-- [ ] V-01 Linux で失敗するテストの修正（P2-12・0.2h）
+- [x] V-01 Linux で失敗するテストの修正（P2-12・0.2h）
   - 現象：`backend/tests/test_install_script.py` の `test_offline_package_round_trip` が Linux で失敗する（2026-12-17、508件中1件）。テスト用にコピーした `build-offline-package.sh` に実行権限が無いため。配布スクリプト自体の権限は正しい。
   - 対応：`builder.write_bytes(...)` の直後に `builder.chmod(0o755)` を足す。
   - 完了条件：Linux（WSL2 の Ubuntu など）で `pytest` がすべて通る。
+  - **完了：2026-12-21。** Linux コンテナ（Debian 12・Python 3.12、root 以外の利用者）で、修正前は 1件失敗・507件成功、修正後は 508件すべて成功。
 - [ ] V-02 Compose 環境で評価を動かす手順（P2-01・1h）
   - 現象：`eval` は backend のイメージに含まれず、Ollama と ocr-local はホストに公開していないため、`eval/README.md` のコマンドは Compose 環境ではそのまま動かない。
   - 対応：Ollama のポートは公開せず、`eval/` を一時的にマウントした backend のコンテナで動かす手順を `eval/README.md` に書く。下のコマンドは未実行のため、動作を確かめて直す。

@@ -199,6 +199,8 @@ def test_offline_package_round_trip(tmp_path: Path) -> None:
     copy_deploy(deploy, with_build=True)
     builder = deploy / "build-offline-package.sh"
     builder.write_bytes((DEPLOY / "build-offline-package.sh").read_bytes().replace(b"\r\n", b"\n"))
+    # write_bytes で作ったファイルには実行権限が付かない（Linux では実行できない）。
+    builder.chmod(0o755)
     output = tmp_path / "out"
 
     result, calls = run_script(builder, tmp_path, "--ocr-target", "tesseract", "--output", bash_path(output))
