@@ -118,8 +118,10 @@ def test_offline_install_loads_package_without_network(tmp_path: Path) -> None:
     joined = "\n".join(calls)
     assert any(call.startswith("load -i ") and call.endswith("images.tar") for call in calls)
     assert "--entrypoint tar" in joined and "-xf /package/ollama-models.tar" in joined
-    assert "compose up -d --pull never db" in calls
-    assert "compose run --rm --no-deps backend python -m app.cli migrate" in calls
+    # DB が接続を受け付けるまで待ってから（--wait）マイグレーションする。
+    db_up = "compose up -d --wait --wait-timeout 180 --pull never db"
+    migrate = "compose run --rm --no-deps backend python -m app.cli migrate"
+    assert calls.index(db_up) < calls.index(migrate)
     assert "compose up -d --pull never" in calls
     # インターネットに出る操作（イメージの取得・ビルド・モデルの取得）はしない。
     assert not any(call.startswith("pull ") or call.startswith("compose build") or "ollama pull" in call for call in calls)
@@ -153,7 +155,7 @@ def test_online_install_builds_pulls_and_fetches_model(tmp_path: Path) -> None:
     assert "compose build" in calls
     assert any("exec secudoc-ollama-setup ollama pull llama3:8b-instruct-q4_K_M" in call for call in calls)
     assert "compose up -d --pull missing" in calls
-    assert calls.index("compose build") < calls.index("compose up -d --pull missing db")
+    assert calls.index("compose build") < calls.index("compose up -d --wait --wait-timeout 180 --pull missing db")
     env = read_env(deploy)
     assert env["COMPOSE_FILE"] == "compose.yml:compose.build.yml"
     assert env["OCR_LOCAL_DEVICE"] == "cpu"

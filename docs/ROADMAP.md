@@ -315,6 +315,7 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
 - [ ] V-03 Compose 一式を実物の Ollama で動かす（P2-10・1.5h）
   - 準備：P1-09 で立てた Ollama のコンテナを止める（メモリを取り合うため）。画面は SSH のポート転送で開き、NSG で 443 は開けない。
   - 確認：`install.sh` の後に全サービスが healthy になること。ダミー文書3件で、登録→抽出→確認・修正→承認→CSV・ZIP 出力→監査ログまで通ること。テストは SQLite だけで動いているため、一覧・監査ログの絞り込み・一括承認・出力が PostgreSQL で動くこと。
+  - 見つかった不具合（2026-12-21、修正済み）：Azure VM での初回導入で、`install.sh` が DB の起動完了を待たずにマイグレーションを実行し、接続拒否で止まった。`up --wait` で待つようにし、DB の healthcheck を TCP での確認に変えた。VM での再実行の結果は未確認。
 - [ ] V-04 Phase 1 の実機確認の残り（P1-03・P1-08、0.5h）
   - 確認：処理後に `docker compose exec ollama ollama ps` で、文脈長が 4096、保持時間が約30分になっていること。処理中に `docker compose restart backend` をしても、PENDING の文書が自動で処理されること。`docker compose stop ocr-local` の状態で登録すると FAILED になり、起動し直して再処理すると成功すること。
 - [ ] V-05 抽出精度と速度の計測（P2-01・P2-02、約2.5h。大半は待ち時間）

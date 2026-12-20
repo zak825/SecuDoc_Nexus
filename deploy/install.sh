@@ -287,7 +287,9 @@ migrate_and_start() {
   local pull="missing"
   [[ "${OFFLINE}" == false ]] || pull="never"
   log "DB を起動してマイグレーションを実行します。"
-  docker compose up -d --pull "${pull}" db
+  # 初回は DB の初期化に時間がかかる。接続を受け付ける（healthy になる）まで待ってからマイグレーションする。
+  docker compose up -d --wait --wait-timeout 180 --pull "${pull}" db \
+    || die "DB が起動しませんでした（docker compose logs db で確認してください）。"
   docker compose run --rm --no-deps backend python -m app.cli migrate
   log "すべてのサービスを起動します。"
   docker compose up -d --pull "${pull}"

@@ -120,7 +120,8 @@ services:
     networks:
       - internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U secudoc -d secudoc"]
+      # TCP で確かめる。初期化中の一時サーバーは UNIX ソケットだけで応答するため、-h が無いと早く healthy になる。
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U secudoc -d secudoc"]
       interval: 10s
       timeout: 5s
       retries: 10
