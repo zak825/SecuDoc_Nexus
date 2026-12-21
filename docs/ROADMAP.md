@@ -343,9 +343,15 @@ upload → PENDING ─┬→ AWAITING_APPROVAL ─(承認 / 一括承認)→ APP
     - 残る注意：モデルの読み込みが入ると、5ページで300秒まで45秒しか余裕がない。モデルが外れるのは Ollama の再起動時だけになったが、再起動直後に枚数の多い文書を登録すると失敗し得る（失敗したら再処理する）。
     - 確認できた仕様：複数の文書をつないだ PDF では、各項目が別々の文書から取られて寄せ集めになる（1ファイル＝1文書が前提のため）。P3-02 に注意書きを入れる。
     - 承認後も確認画面に「次の文書へ」ボタンが残ること（`6b84cca`）も、このとき確認した。
-- [ ] V-07 Azure 構成の閉域確認（P2-10・1h）
+- [x] V-07 Azure 構成の閉域確認（P2-10・1h）
   - 背景：`--ocr azure` では `compose.azure.yml` が backend に外向きの経路を足すため、インターネットの遮断は NSG だけが担う。
   - 確認：NSG の送信規則でサービスタグ Internet 宛てを拒否した状態で、Document Intelligence による抽出が成功し、backend のコンテナからインターネット（例：`https://example.com`）に接続できないこと。
+  - **完了：2026-12-21（実績 約1h）。** NSG（VM の NIC に割り当て）に、Internet 宛ての送信を拒否する規則（優先度 4000）を一時的に足して確かめた。Document Intelligence は公開アクセスが無効（`Disabled`）で、Private Endpoint だけで受け付ける。
+    - 名前解決：VM 本体でも backend のコンテナの中でも、DI のエンドポイントは VNet 内の 10.x のアドレスになった。
+    - 外向き通信：VM 本体の curl は10秒で時間切れ。backend から IPv4 で接続すると10秒で `TimeoutError`（IPv6 は経路がなく即座に失敗）。
+    - DI への接続：backend から HTTPS で 200 が返った。
+    - 抽出：dummy_01 が成功（OCR 11.0 秒〈azure〉、SLM 39.9 秒、合計 50.9 秒、承認待ち、確信度 1.00、5項目とも正解）。
+    - 確認後、拒否規則を削除し、ローカル OCR の構成（`install.sh --ocr local`）に戻した。
 
 **C. Azure VM・外向き通信を遮断【手作業】**
 
