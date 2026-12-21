@@ -16,6 +16,9 @@ import { useAuth } from "@/lib/auth/AuthProvider";
 import { STATUS_LABELS, formatDateTime, isOwnDocument } from "@/lib/documents";
 
 const POLL_INTERVAL_MS = 5000;
+// 確認フォームの「次の文書へ」と同じ見た目（承認後も同じ位置・同じ形で出す）。
+const NEXT_LINK_CLASS =
+  "inline-flex items-center rounded-md border border-primary px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5";
 const REVIEWABLE = new Set(["AWAITING_APPROVAL", "NEEDS_REVIEW"]);
 
 type Loaded = { ok: true; document: DocumentItem } | { ok: false; message: string; notFound: boolean };
@@ -182,16 +185,6 @@ function DocumentDetail({ user, documentId }: { user: User; documentId: string }
         <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-approved bg-approved-bg p-4 text-sm text-approved-on-bg">
           <span className="font-semibold">✓ 承認して正式フォルダへ移動しました。</span>
           <span className="font-mono break-all">{approved.destination_path?.split("/").slice(-3).join("/")}</span>
-          <span className="ml-auto flex gap-3">
-            {nextHref ? (
-              <Link href={nextHref} className="font-semibold underline underline-offset-4">
-                次の文書へ →
-              </Link>
-            ) : null}
-            <Link href={listHref} className="underline underline-offset-4">
-              一覧に戻る
-            </Link>
-          </span>
         </div>
       ) : null}
 
@@ -226,6 +219,21 @@ function DocumentDetail({ user, documentId }: { user: User; documentId: string }
               onApproved={handleApproved}
               nextHref={nextHref}
             />
+          ) : null}
+          {approved ? (
+            // 承認すると確認フォームのボタン列が消えるため、同じ位置に次の操作を出す。
+            <div className="flex flex-wrap items-center gap-3">
+              {nextHref ? (
+                <Link href={nextHref} className={NEXT_LINK_CLASS}>
+                  次の文書へ →
+                </Link>
+              ) : (
+                <p className="text-sm text-text/75">次に確認する文書はありません。</p>
+              )}
+              <Link href={listHref} className="text-sm text-primary underline-offset-4 hover:underline">
+                一覧に戻る
+              </Link>
+            </div>
           ) : null}
           {!editable && current.metadata && user.role === "APPROVER" && approved === null ? (
             <p className="text-sm text-text/75">「{STATUS_LABELS[current.status]}」の文書は修正・承認できません。</p>
