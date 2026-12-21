@@ -96,7 +96,7 @@ def make_package(target: Path, tamper: bool = False) -> None:
     (target / "images.tar").write_bytes(b"fake images")
     (target / "ollama-models.tar").write_bytes(b"fake models")
     (target / "offline.env").write_text(
-        "SECUDOC_VERSION=0.3.0\nOCR_LOCAL_TARGET=tesseract\nOCR_GPU_BUILD=false\nOLLAMA_MODEL=llama3:8b-instruct-q4_K_M\n",
+        "SECUDOC_VERSION=0.3.0\nOCR_LOCAL_TARGET=tesseract\nOCR_GPU_BUILD=false\nOLLAMA_MODEL=qwen2.5:7b-instruct-q4_K_M\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -153,7 +153,7 @@ def test_online_install_builds_pulls_and_fetches_model(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert {"pull caddy:2.11.9-alpine", "pull ollama/ollama:0.40.22", "pull postgres:16.16-alpine"} <= set(calls)
     assert "compose build" in calls
-    assert any("exec secudoc-ollama-setup ollama pull llama3:8b-instruct-q4_K_M" in call for call in calls)
+    assert any("exec secudoc-ollama-setup ollama pull qwen2.5:7b-instruct-q4_K_M" in call for call in calls)
     assert "compose up -d --pull missing" in calls
     assert calls.index("compose build") < calls.index("compose up -d --wait --wait-timeout 180 --pull missing db")
     env = read_env(deploy)
@@ -212,7 +212,7 @@ def test_offline_package_round_trip(tmp_path: Path) -> None:
     save = next(call for call in calls if call.startswith("save -o "))
     for image in ("caddy:2.11.9-alpine", "ollama/ollama:0.40.22", "postgres:16.16-alpine", "secudoc/backend:0.3.0"):
         assert image in save
-    assert any("ollama pull llama3:8b-instruct-q4_K_M" in call for call in calls)
+    assert any("ollama pull qwen2.5:7b-instruct-q4_K_M" in call for call in calls)
 
     archive = output / "secudoc-offline-0.3.0.tar"
     with tarfile.open(archive) as tar:

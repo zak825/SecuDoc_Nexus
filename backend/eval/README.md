@@ -25,7 +25,7 @@ python -m eval.run
 python -m eval.run --ocr text
 
 # モデルを比べる（ラベルは出力ファイル名に付く）
-python -m eval.run --model qwen2.5:7b-instruct-q4_K_M --label qwen
+python -m eval.run --model llama3:8b-instruct-q4_K_M --label llama3
 
 # 一部の文書だけ
 python -m eval.run --only dummy_01_notice.pdf dummy_03_contract.pdf
@@ -74,7 +74,7 @@ run_eval() {
 run_eval --only dummy_01_notice.pdf --label smoke
 ls eval-results/
 # 全件
-run_eval --label llama3-rules-schema
+run_eval --label qwen-rules-schema
 ```
 
 - `run_eval` は `deploy/` で、定義したシェルの中だけで使える。`$PWD` を使うので、別の場所に移動すると動かない。
@@ -86,21 +86,23 @@ run_eval --label llama3-rules-schema
 ## P2-02 の比較の実行例（Azure VM で）
 
 Compose 環境では、`python -m eval.run` を上の `run_eval` に読み替える。
-別のモデルは、`.env` の `OLLAMA_MODEL` を変えて `install.sh` を再実行し、先に取得しておく。
-取得後は `OLLAMA_MODEL` を元に戻してもう一度 `install.sh` を実行し、モデルは `--model` で切り替える
-（戻し忘れると、`--model` を付けない条件も Qwen で動く）。
+2026-12-21 の計測結果は `docs/eval-results.md`。当時の既定モデルは llama3 で、計測後に Qwen へ変更した。
+同じ条件で計測し直せるよう、下の例ではモデルを明示する。
+既定でないモデルは、`.env` の `OLLAMA_MODEL` を変えて `install.sh` を再実行し、先に取得しておく。
+取得後は `OLLAMA_MODEL` を元に戻してもう一度 `install.sh` を実行する（戻し忘れると、アプリもそのモデルで動く）。
 
 ```bash
-# 既定（rules：正規表現＋SLM 3項目、structured outputs、冒頭600＋末尾300文字）
-python -m eval.run --label llama3-rules-schema
+LLAMA=llama3:8b-instruct-q4_K_M
+# 基準（rules：正規表現＋SLM 3項目、structured outputs、冒頭600＋末尾300文字）
+python -m eval.run --model $LLAMA --label llama3-rules-schema
 # structured outputs と JSON モードのリトライ率を比べる
-python -m eval.run --output-format json --label llama3-rules-json
+python -m eval.run --model $LLAMA --output-format json --label llama3-rules-json
 # 5項目すべてを SLM に出させる方式と比べる（精度・slm_sec）
-python -m eval.run --fields-mode full --label llama3-full-schema
-# モデルを比べる（同程度ならライセンス面で Qwen を選ぶ）
+python -m eval.run --model $LLAMA --fields-mode full --label llama3-full-schema
+# モデルを比べる（現在の既定）
 python -m eval.run --model qwen2.5:7b-instruct-q4_K_M --label qwen-rules-schema
 # トリミングの文字数を変えて精度が落ちないか確かめる
-python -m eval.run --head-chars 400 --tail-chars 200 --label llama3-400-200
+python -m eval.run --model $LLAMA --head-chars 400 --tail-chars 200 --label llama3-400-200
 ```
 
 OCR の費用をかけずに SLM 部分だけを何度も比べるときは `--ocr text` を付ける。

@@ -14,7 +14,7 @@ class SystemInfoResponse(BaseModel):
 
     version: str = Field(..., examples=["0.3.0"])
     ocr_engine: str = Field(..., description="azure / local / fake", examples=["azure"])
-    ollama_model: str = Field(..., examples=["llama3:8b-instruct-q4_K_M"])
+    ollama_model: str = Field(..., examples=["qwen2.5:7b-instruct-q4_K_M"])
     slm_fields_mode: str = Field(..., examples=["rules"])
     confidence_threshold: float = Field(..., examples=[0.85])
     queue_pending: int = Field(..., description="解析を待っている文書の件数（キュー内）")

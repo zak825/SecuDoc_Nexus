@@ -229,7 +229,7 @@ build_images() {
   docker compose build
 }
 
-# モデル名（例: llama3:8b-instruct-q4_K_M）から、Ollama のボリューム内のマニフェストの場所を返す。
+# モデル名（例: qwen2.5:7b-instruct-q4_K_M）から、Ollama のボリューム内のマニフェストの場所を返す。
 manifest_path() {
   local model="$1" name tag
   name="${model%%:*}"
@@ -245,7 +245,7 @@ manifest_path() {
 # 導入時だけ、一時的なコンテナ（既定のネットワーク）でモデルを同じボリュームに取得する。
 pull_model() {
   local model image volume container="secudoc-ollama-setup"
-  model="$(env_get OLLAMA_MODEL)"; model="${model:-llama3:8b-instruct-q4_K_M}"
+  model="$(env_get OLLAMA_MODEL)"; model="${model:-qwen2.5:7b-instruct-q4_K_M}"
   image="$(ollama_image)"
   volume="secudoc_ollama"
   docker volume create "${volume}" >/dev/null

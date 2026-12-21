@@ -250,10 +250,10 @@ def test_module_constants_match_spec() -> None:
     assert Settings.model_fields["OLLAMA_OUTPUT_FORMAT"].default == "schema"
 
 
-def test_default_ollama_model_is_quantized_llama3() -> None:
+def test_default_ollama_model_is_quantized_qwen() -> None:
     from app.core.config import Settings
 
-    assert Settings.model_fields["OLLAMA_MODEL"].default == "llama3:8b-instruct-q4_K_M"
+    assert Settings.model_fields["OLLAMA_MODEL"].default == "qwen2.5:7b-instruct-q4_K_M"
 
 
 def test_payload_always_sets_num_ctx_and_keep_alive(monkeypatch: pytest.MonkeyPatch) -> None:

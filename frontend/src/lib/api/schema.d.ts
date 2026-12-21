@@ -1043,7 +1043,7 @@ export interface components {
             ocr_engine: string;
             /**
              * Ollama Model
-             * @example llama3:8b-instruct-q4_K_M
+             * @example qwen2.5:7b-instruct-q4_K_M
              */
             ollama_model: string;
             /**

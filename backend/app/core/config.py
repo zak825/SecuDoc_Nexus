@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     AZURE_DOC_INTELLIGENCE_KEY: str = ""
 
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    OLLAMA_MODEL: str = "llama3:8b-instruct-q4_K_M"
+    OLLAMA_MODEL: str = "qwen2.5:7b-instruct-q4_K_M"
     # 解析ワーカーの同時実行数（= Ollama への同時リクエスト数）。CPU 構成は 1 を推奨。
     OLLAMA_MAX_CONCURRENCY: int = Field(default=1, ge=1, le=4)
     # Ollama の文脈長（トークン数）。毎回指定する。指定しないと Ollama の既定の文脈長を

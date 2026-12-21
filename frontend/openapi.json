@@ -2982,7 +2982,7 @@
             "type": "string",
             "title": "Ollama Model",
             "examples": [
-              "llama3:8b-instruct-q4_K_M"
+              "qwen2.5:7b-instruct-q4_K_M"
             ]
           },
           "slm_fields_mode": {

@@ -12,7 +12,7 @@
 - 作業時間は平時 1日2〜3h、冬休み（2026-12-21〜2027-01-10）1日7〜8h。**この時間で実装しきれない提案はしない**。リスクがあれば遠慮なく指摘し、代替案を出すこと。
 - 提供形態：利用者が用意したマシン（オンプレ／クラウドVM）上で動く **Docker Compose 一式（FastAPI・Ollama・UI・DB）**。**1組織＝1導入**。マルチテナントSaaSにはしない（`tenant_id` は作らない）。
 - 対応環境：Ubuntu 22.04/24.04 ＋ Docker。NVIDIA GPU は任意（自動検出）。
-- **外部のパブリックAI API（Azure OpenAI、OpenAI、Anthropic API 等）をアプリから呼ばない。** 推論はローカルの Ollama（`llama3:8b-instruct-q4_K_M`）のみ。
+- **外部のパブリックAI API（Azure OpenAI、OpenAI、Anthropic API 等）をアプリから呼ばない。** 推論はローカルの Ollama（既定は `qwen2.5:7b-instruct-q4_K_M`）のみ。既定モデルは V-05 の計測で llama3 から変更した（根拠は `docs/eval-results.md`）。
 - OCR はアダプタ構成：Azure VM 導入時は Private Endpoint 経由の Azure AI Document Intelligence、オンプレ時はローカルOCR（候補 YomiToku）。Document Intelligence の切断コンテナは使わない。
 - AI に自動確定させない（Human-in-the-Loop）。確信度が高くても `AWAITING_APPROVAL` 止まり。
 
@@ -101,4 +101,4 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 | Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 |
 | Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 |
 
-**次に着手するタスク：V-06（【手作業】ローカル OCR の実測。残りは複数ページの PDF と Qwen 使用時のメモリ。検証一覧は ROADMAP の Phase 2 末尾、V-01〜V-05 は完了）。既定モデルを Qwen に変えるかの判断待ち（docs/eval-results.md）。P2-13（GPU 検証・WSL2）は V-09 で行う。Azure VM での作業が P2-09 の実測（ocr-local/README.md）・P2-12 の外向き遮断環境での導入に残っている**
+**次に着手するタスク：V-06（【手作業】ローカル OCR の実測。残りは複数ページの PDF と Qwen 使用時のメモリ。検証一覧は ROADMAP の Phase 2 末尾、V-01〜V-05 は完了）。既定モデルは Qwen に変更済みで、VM の deploy/.env への反映が必要。P2-13（GPU 検証・WSL2）は V-09 で行う。Azure VM での作業が P2-09 の実測（ocr-local/README.md）・P2-12 の外向き遮断環境での導入に残っている**
