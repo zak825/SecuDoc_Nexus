@@ -10,7 +10,7 @@ export function SystemFooter() {
   return (
     <footer className="mt-auto border-t border-primary/15 py-3 text-xs text-text/75">
       <div className="mx-auto flex max-w-6xl flex-wrap gap-x-4 gap-y-1 px-4">
-        <span>外に出さない。最後は人が決める。</span>
+        <span>SecuDoc Nexus</span>
         {info ? (
           <>
             <span>v{info.version}</span>
