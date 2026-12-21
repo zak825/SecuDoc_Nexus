@@ -45,8 +45,14 @@ class Settings(BaseSettings):
     # 超えた入力が警告なしに切り捨てられる。
     OLLAMA_NUM_CTX: int = Field(default=4096, ge=512, le=131072)
     # モデルをメモリに置いておく時間。"30m" のような時間表記か、秒数の整数（-1 は無期限）。
-    # アイドル後の初回にモデル読み込み（CPU 構成で約10秒）が発生しないよう、既定は長めにする。
-    OLLAMA_KEEP_ALIVE: str = "30m"
+    # 1組織に1台の専用構成のため、既定は無期限（-1）。モデルがメモリから外れると、次の1件目で
+    # 読み込みが入り、CPU 構成では Ollama の応答が2分を超えることがある（V-06 の実測）。
+    OLLAMA_KEEP_ALIVE: str = "-1"
+    # Ollama への1回の問い合わせの待ち時間（秒）。モデルの読み込みを含めても収まるようにし、
+    # PROCESS_TIMEOUT_SEC から OCR の時間を引いた残りより短くする。
+    OLLAMA_TIMEOUT_SEC: float = Field(default=180, gt=0)
+    # 起動時に裏でモデルを読み込んでおく（1件目の解析で読み込みを待たないため）。
+    OLLAMA_WARMUP_ON_STARTUP: bool = True
     # 1件あたりの解析時間の上限（秒）。超えたら FAILED にする。
     PROCESS_TIMEOUT_SEC: int = Field(default=300, ge=1)
     # 導入時に GPU を検出して GPU 構成（compose.gpu.yml）で起動したか。install.sh が設定し、画面に表示する。

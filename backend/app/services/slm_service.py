@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -151,16 +153,32 @@ def keep_alive_value(value: str) -> int | str:
         return text
 
 
+# 起動時のモデル読み込みで、Ollama がまだ応答しないときにやり直す回数と間隔（秒）。
+WARMUP_ATTEMPTS = 12
+WARMUP_INTERVAL_SEC = 5.0
+
+
+def describe_http_error(exc: httpx.HTTPError) -> str:
+    """ログ用に、例外の種類と内容を返す（ReadTimeout などは内容が空のため、種類だけでも分かるようにする）。"""
+    detail = str(exc).strip()
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+
 class SLMService:
     """Ollama の /api/generate に問い合わせてメタデータをJSONで抽出する。"""
 
     def __init__(
         self,
         client: Optional[httpx.AsyncClient] = None,
-        timeout: float = 120.0,
+        timeout: Optional[float] = None,
     ) -> None:
+        """timeout を省略すると、問い合わせのたびに OLLAMA_TIMEOUT_SEC を使う。"""
         self._client = client
-        self._timeout = timeout
+        self._timeout_override = timeout
+
+    @property
+    def _timeout(self) -> float:
+        return self._timeout_override if self._timeout_override is not None else settings.OLLAMA_TIMEOUT_SEC
 
     @property
     def _generate_url(self) -> str:
@@ -224,6 +242,49 @@ class SLMService:
             )
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             return await client.post(self._generate_url, json=payload)
+
+    async def warm_up(
+        self, attempts: int = WARMUP_ATTEMPTS, interval_sec: float = WARMUP_INTERVAL_SEC
+    ) -> bool:
+        """モデルをメモリに読み込ませる（プロンプトを付けない /api/generate）。
+
+        Ollama がまだ応答しなければ interval_sec ごとにやり直す。読み込めたら True。
+        読み込めなくても例外は投げない（最初の文書の解析時に読み込まれる）。
+        """
+        model = settings.OLLAMA_MODEL
+        payload: dict[str, Any] = {
+            "model": model,
+            "stream": False,
+            "keep_alive": keep_alive_value(settings.OLLAMA_KEEP_ALIVE),
+        }
+        for attempt in range(1, attempts + 1):
+            started = time.perf_counter()
+            try:
+                response = await self._post(payload)
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                logger.warning(
+                    "モデル %s を読み込めませんでした（試行%d/%d）: status=%s",
+                    model,
+                    attempt,
+                    attempts,
+                    exc.response.status_code,
+                )
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "モデル %s を読み込めませんでした（試行%d/%d）: %s",
+                    model,
+                    attempt,
+                    attempts,
+                    describe_http_error(exc),
+                )
+            else:
+                logger.info("モデル %s を読み込みました: sec=%.2f", model, time.perf_counter() - started)
+                return True
+            if attempt < attempts:
+                await asyncio.sleep(interval_sec)
+        logger.error("モデル %s を起動時に読み込めませんでした。最初の文書の解析時に読み込みます。", model)
+        return False
 
     @staticmethod
     def _parse_json_object(raw: str) -> dict[str, Any]:
@@ -297,7 +358,9 @@ class SLMService:
             )
             return {}
         except httpx.HTTPError as exc:
-            logger.error("Ollama への接続に失敗しました: %s", exc)
+            logger.error(
+                "Ollama への接続に失敗しました（待ち時間 %.0f 秒）: %s", self._timeout, describe_http_error(exc)
+            )
             return {}
 
         try:

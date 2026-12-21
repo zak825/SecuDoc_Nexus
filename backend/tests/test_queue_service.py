@@ -4,7 +4,7 @@ import asyncio
 import time
 import uuid
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Awaitable, Callable, Iterator, Optional
 
 import pytest
 from fastapi.testclient import TestClient
@@ -361,6 +361,8 @@ def test_lifespan_starts_workers_and_processes_upload(
     monkeypatch.setattr(main_module, "init_db", lambda: None)
     monkeypatch.setattr(main_module, "SessionLocal", session_factory)
     monkeypatch.setattr(main_module, "get_pipeline_service", make_pipeline)
+    # 起動時のモデル読み込みは別のテストで確かめる（ここでは実際の Ollama に接続しない）。
+    monkeypatch.setattr(main_module.settings, "OLLAMA_WARMUP_ON_STARTUP", False)
 
     def override_db() -> Iterator[Session]:
         with session_factory() as db:
@@ -387,3 +389,100 @@ def test_lifespan_starts_workers_and_processes_upload(
             assert status == "AWAITING_APPROVAL"
     finally:
         app.dependency_overrides.clear()
+
+
+# --- 起動時のモデル読み込み ---
+
+
+class _IdleQueue:
+    """lifespan の確認用に、何もしない解析キュー。"""
+
+    def __init__(self, **_: object) -> None:
+        self.started = False
+        self.stopped = False
+
+    async def start(self) -> None:
+        self.started = True
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+
+def _patch_lifespan(monkeypatch: pytest.MonkeyPatch, warm_up: Callable[[], Awaitable[bool]]) -> None:
+    monkeypatch.setattr(main_module, "init_db", lambda: None)
+    monkeypatch.setattr(main_module, "DocumentQueue", _IdleQueue)
+
+    class _FakeSlm:
+        async def warm_up(self) -> bool:
+            return await warm_up()
+
+    monkeypatch.setattr(main_module, "SLMService", _FakeSlm)
+
+
+def test_lifespan_warms_up_model_in_background(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    async def warm_up() -> bool:
+        calls.append("warm_up")
+        return True
+
+    _patch_lifespan(monkeypatch, warm_up)
+    monkeypatch.setattr(main_module.settings, "OLLAMA_WARMUP_ON_STARTUP", True)
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.get("/health").status_code == 200
+        task = app.state.warmup_task
+        deadline = time.monotonic() + 5
+        while not task.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert task.done()
+    assert calls == ["warm_up"]
+
+
+def test_lifespan_skips_warm_up_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    async def warm_up() -> bool:
+        calls.append("warm_up")
+        return True
+
+    _patch_lifespan(monkeypatch, warm_up)
+    monkeypatch.setattr(main_module.settings, "OLLAMA_WARMUP_ON_STARTUP", False)
+    with TestClient(app, base_url="https://testserver"):
+        assert app.state.warmup_task is None
+    assert calls == []
+
+
+def test_lifespan_cancels_unfinished_warm_up_on_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Ollama の応答を待っている途中で止めても、終了処理が止まらない（アプリの起動・終了を妨げない）。
+    events: list[str] = []
+
+    async def warm_up() -> bool:
+        events.append("started")
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+        return True
+
+    _patch_lifespan(monkeypatch, warm_up)
+    monkeypatch.setattr(main_module.settings, "OLLAMA_WARMUP_ON_STARTUP", True)
+    started = time.monotonic()
+    with TestClient(app, base_url="https://testserver"):
+        deadline = time.monotonic() + 5
+        while not events and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert events == ["started", "cancelled"]
+    assert time.monotonic() - started < 5
+
+
+def test_warm_up_model_logs_unexpected_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def warm_up() -> bool:
+        raise RuntimeError("boom")
+
+    _patch_lifespan(monkeypatch, warm_up)
+    with caplog.at_level("ERROR", logger="app.main"):
+        asyncio.run(main_module.warm_up_model())
+    assert "起動時のモデル読み込み" in caplog.text

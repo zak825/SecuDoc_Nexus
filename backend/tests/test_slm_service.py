@@ -283,7 +283,9 @@ def test_default_num_ctx_and_keep_alive() -> None:
     from app.core.config import Settings
 
     assert Settings.model_fields["OLLAMA_NUM_CTX"].default == 4096
-    assert Settings.model_fields["OLLAMA_KEEP_ALIVE"].default == "30m"
+    assert Settings.model_fields["OLLAMA_KEEP_ALIVE"].default == "-1"
+    assert Settings.model_fields["OLLAMA_TIMEOUT_SEC"].default == 180
+    assert Settings.model_fields["OLLAMA_WARMUP_ON_STARTUP"].default is True
 
 
 @pytest.mark.parametrize("value", ["30m", "1h30m", "-1", "600", "-1m", "1.5h", "500ms"])
@@ -407,3 +409,81 @@ def test_extract_reports_number_of_attempts() -> None:
     assert _run_extract_full(["壊れた", json.dumps(GOOD_OUTPUT, ensure_ascii=False)]).attempts == 2
     assert _run_extract_full(["壊れた", "まだ壊れた"]).attempts == 2
     assert _run_extract_full([], ocr_text=" ").attempts == 0
+
+
+# --- Ollama の待ち時間と、起動時のモデル読み込み（V-06 の実測を受けて追加） ---
+
+
+def test_request_uses_ollama_timeout_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 待ち時間は固定値ではなく OLLAMA_TIMEOUT_SEC を使う（モデルの読み込みで120秒を超えたため）。
+    monkeypatch.setattr(slm_service.settings, "OLLAMA_TIMEOUT_SEC", 222.0)
+    timeouts: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"])
+        return httpx.Response(200, json={"response": json.dumps(GOOD_OUTPUT, ensure_ascii=False)})
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await SLMService(client=client).extract_metadata(OCR_TEXT)
+
+    asyncio.run(_run())
+    assert timeouts and all(value["read"] == 222.0 for value in timeouts)
+
+
+def test_timeout_error_is_logged_with_its_type(caplog: pytest.LogCaptureFixture) -> None:
+    # ReadTimeout は内容が空のことがあるため、例外の種類をログに出す。
+    with caplog.at_level("ERROR", logger="app.services.slm_service"):
+        result, fake = run_extract([httpx.ReadTimeout(""), httpx.ReadTimeout("")])
+
+    assert result == {} or all(value is None for value in result.values())
+    assert fake.call_count == MAX_ATTEMPTS
+    assert "ReadTimeout" in caplog.text
+
+
+def test_describe_http_error_includes_type_and_detail() -> None:
+    assert slm_service.describe_http_error(httpx.ReadTimeout("")) == "ReadTimeout"
+    assert slm_service.describe_http_error(httpx.ConnectError("refused")) == "ConnectError: refused"
+
+
+def run_warm_up(responses: list[ResponseSpec], attempts: int = 3) -> tuple[bool, FakeOllama]:
+    """偽 Ollama でモデルの読み込みを実行する（やり直しの間隔は 0 秒）。"""
+    fake = FakeOllama(responses)
+
+    async def _run() -> bool:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake.handler)) as client:
+            return await SLMService(client=client).warm_up(attempts=attempts, interval_sec=0)
+
+    return asyncio.run(_run()), fake
+
+
+def test_warm_up_loads_model_without_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(slm_service.settings, "OLLAMA_MODEL", "qwen2.5:7b-instruct-q4_K_M")
+    monkeypatch.setattr(slm_service.settings, "OLLAMA_KEEP_ALIVE", "-1")
+    loaded, fake = run_warm_up([httpx.Response(200, json={"done": True, "done_reason": "load"})])
+
+    assert loaded is True
+    assert fake.payloads == [{"model": "qwen2.5:7b-instruct-q4_K_M", "stream": False, "keep_alive": -1}]
+
+
+def test_warm_up_retries_until_ollama_answers() -> None:
+    loaded, fake = run_warm_up(
+        [
+            httpx.ConnectError("refused"),
+            httpx.Response(503, json={"error": "starting"}),
+            httpx.Response(200, json={"done": True}),
+        ]
+    )
+
+    assert loaded is True
+    assert fake.call_count == 3
+
+
+def test_warm_up_gives_up_without_raising(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("WARNING", logger="app.services.slm_service"):
+        loaded, fake = run_warm_up([httpx.ConnectError("refused")] * 2, attempts=2)
+
+    assert loaded is False
+    assert fake.call_count == 2
+    assert "ConnectError" in caplog.text
+    assert "最初の文書の解析時に読み込みます" in caplog.text

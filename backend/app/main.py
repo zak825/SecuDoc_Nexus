@@ -1,5 +1,6 @@
+import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import AsyncIterator
 
 from typing import Awaitable, Callable
@@ -18,6 +19,7 @@ from app.core.database import SessionLocal, init_db
 from app.core.security import CSRF_COOKIE, CSRF_HEADER, csrf_tokens_match, get_jwt_secret
 from app.services.pipeline_service import get_pipeline_service
 from app.services.queue_service import DocumentQueue
+from app.services.slm_service import SLMService
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +42,19 @@ def configure_app_logging(level: str) -> None:
 configure_app_logging(settings.LOG_LEVEL)
 
 
+async def warm_up_model() -> None:
+    """起動時に裏で Ollama のモデルを読み込む。失敗してもログに残すだけで、アプリは止めない。"""
+    try:
+        await SLMService().warm_up()
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("起動時のモデル読み込みで想定外のエラーが発生しました。")
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """起動時に設定確認・マイグレーション・解析キューの起動を行い、終了時にキューを止める。"""
+    """起動時に設定確認・マイグレーション・解析キューの起動・モデルの読み込みを行い、終了時に止める。"""
     # 本番で JWT_SECRET が無ければここで起動を止める。
     get_jwt_secret()
     init_db()
@@ -54,9 +66,17 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     )
     application.state.document_queue = queue
     await queue.start()
+    warmup_task: asyncio.Task[None] | None = None
+    if settings.OLLAMA_WARMUP_ON_STARTUP:
+        warmup_task = asyncio.create_task(warm_up_model(), name="ollama-warmup")
+    application.state.warmup_task = warmup_task
     try:
         yield
     finally:
+        if warmup_task is not None and not warmup_task.done():
+            warmup_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await warmup_task
         await queue.stop()
 
 
