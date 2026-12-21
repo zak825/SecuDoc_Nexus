@@ -41,6 +41,8 @@ run_eval --label local-ocr
 
 Ollama と同時に動かして 16GB に収まらない場合は、ローカル OCR 構成の推奨メモリを 32GB として動作要件に書く。
 
+実測（2026-12-21、Azure VM Standard_D4as_v4・4 vCPU・16GB・CPU、200dpi）：1ページ 10.6〜32.2 秒（10ページの PDF で平均 18.5 秒）。最大メモリは ocr-local 5.0GiB、Qwen を載せた Ollama と合わせて全コンテナ 10.1GiB で、16GB で足りる。OCR の上限 240 秒（`OCR_LOCAL_TIMEOUT_SEC`）のため、処理できるのは10ページ程度まで。詳細は `docs/ROADMAP.md` の V-06。
+
 ## 開発
 
 ```bash

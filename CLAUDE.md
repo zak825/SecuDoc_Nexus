@@ -101,4 +101,4 @@ docs/                              # ROADMAP.md, design/color-palette.md, instal
 | Phase 3 | 1/11〜1/31 | 結合テスト、導入手順書、API 仕様、README、プレゼン・デモ動画 | P3-01〜P3-07 |
 | Phase 4 | 2月 | デモ環境準備、会場ネットワーク不通時の備え | P4-01〜P4-03 |
 
-**次に着手するタスク：V-06（【手作業】ローカル OCR の実測。残りは複数ページの PDF と Qwen 使用時のメモリ。検証一覧は ROADMAP の Phase 2 末尾、V-01〜V-05 は完了）。既定モデルは Qwen に変更済みで、VM の deploy/.env への反映が必要。P2-13（GPU 検証・WSL2）は V-09 で行う。Azure VM での作業が P2-09 の実測（ocr-local/README.md）・P2-12 の外向き遮断環境での導入に残っている**
+**次に着手するタスク：V-07（【手作業】Azure 構成の閉域確認。NSG でインターネット宛てを拒否した状態で Document Intelligence による抽出が成功し、backend から外に出られないこと。検証一覧は ROADMAP の Phase 2 末尾、V-01〜V-06 は完了）。P2-13（GPU 検証・WSL2）は V-09 で行う。Azure VM での作業が V-07 と P2-12 の外向き遮断環境での導入（V-08）に残っている**
